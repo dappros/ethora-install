@@ -36,9 +36,12 @@ sources:
     type: file
     include:
       - /var/log/pm2/*.log
-    # pm2 log files are not rotated and can be gigabytes: start at the end on
+    # pm2 log files used to grow unrotated to gigabytes: start at the end on
     # the first run instead of replaying their whole history. Read positions
-    # are kept in data_dir, so a restart resumes where it stopped.
+    # are kept in data_dir, so a restart resumes where it stopped. logrotate
+    # (deploy/scripts/setup-node-services.sh, /etc/logrotate.d/ethora-pm2)
+    # truncates the live file in place, which this source follows by inode;
+    # the rotated copies (*.log.1, *.log.2.gz) fall outside the glob.
     read_from: end
     ignore_older_secs: 86400
     fingerprint:

@@ -126,6 +126,27 @@ cfg_chk=$(grep -n 'check-ejabberd-config.sh' "$U" | head -1 | cut -d: -f1); dock
 echo "# xmpp-from-image.sh keeps the live config when asked for the template"
 grep -q 'EJABBERD_CONFIG_TEMPLATE_OUT' "$S/xmpp-from-image.sh" && ok "template hand-over present" || fail "xmpp-from-image"
 
+echo "# setup-node-services.sh: pm2 logs get a logrotate entry (daily or 200 MB, copytruncate)"
+# The function up to its call line (the logrotate stanza inside it has its
+# own "}" line, so the usual "up to ^}" range would cut it short).
+sed -n '/^ensure_pm2_logrotate()/,/^ensure_pm2_logrotate$/p' "$S/setup-node-services.sh" | tr -d '\r' > "$T/logrotate.sh"
+[ -s "$T/logrotate.sh" ] && bash -n "$T/logrotate.sh" && ok "ensure_pm2_logrotate parses" || fail "function missing or broken"
+mkdir -p "$T/lr"
+out="$(HOME="$T/home" SUDO_USER= ETHORA_LOGROTATE_CONF="$T/lr/ethora-pm2" bash -c '
+  log() { echo "[log] $*"; }; warn() { echo "[warn] $*"; }; logrotate() { :; }
+  source "$1"; ensure_pm2_logrotate' _ "$T/logrotate.sh" 2>&1)"
+[ -f "$T/lr/ethora-pm2" ] && ok "the logrotate file is written" || fail "no file" "$out"
+# The deploy user's home as the function resolves it (tilde expansion of the
+# current user, like ensure_pm2_startup), not $HOME.
+exp_home="$(eval echo "~$(id -un)" 2>/dev/null)"; [ -n "$exp_home" ] && [ "$exp_home" != "~$(id -un)" ] || exp_home="$T/home"
+grep -q "^$exp_home/.pm2/logs/\*.log $exp_home/.pm2/pm2.log {" "$T/lr/ethora-pm2" && ok "it covers the deploy user's pm2 logs" || fail "paths" "$(cat "$T/lr/ethora-pm2")"
+for d in 'su ' 'daily' 'maxsize 200M' 'rotate 14' 'copytruncate' 'compress' 'delaycompress' 'missingok' 'notifempty'; do
+  grep -q "^    $d" "$T/lr/ethora-pm2" || fail "directive $d missing"
+done
+grep -q "^    copytruncate" "$T/lr/ethora-pm2" && ok "the live file is truncated in place, not moved from under pm2 and Vector" || true
+[ "$(echo "$out" | grep -c 'log rotation written')" = 1 ] && ok "a second run with the same content writes nothing" || fail "idempotence" "$out"
+grep -q 'ensure_pm2_logrotate$' "$S/setup-node-services.sh" && ok "it runs on every install and update" || fail "not called"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

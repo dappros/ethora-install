@@ -1721,6 +1721,60 @@ ensure_pm2_startup() {
 }
 ensure_pm2_startup
 
+# Rotate the pm2 logs. pm2 writes ~/.pm2/logs/<name>-out.log and -error.log
+# and never rotates them: prod reached a 1.08 GB API log, a 0.74 GB ai-service
+# log and a stale 7.5 GB error log (2026-11-21). The system logrotate does it
+# daily, or at once past 200 MB, keeps two weeks compressed, and truncates
+# the live file in place (copytruncate), so pm2 keeps writing to the same
+# inode and the Vector agent that ships these logs keeps following it; the
+# rotated copies end in .1 / .2.gz and stay out of its *.log glob.
+ensure_pm2_logrotate() {
+    command -v logrotate >/dev/null 2>&1 || { warn "logrotate is not installed; pm2 logs stay unrotated"; return 0; }
+    local deploy_user deploy_home deploy_group conf tmp
+    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ] && id "$SUDO_USER" >/dev/null 2>&1; then
+        deploy_user="$SUDO_USER"
+    else
+        deploy_user="$(id -un 2>/dev/null || echo "root")"
+    fi
+    deploy_home="$(eval echo "~$deploy_user" 2>/dev/null || true)"
+    if [ -z "$deploy_home" ] || [ "$deploy_home" == "~$deploy_user" ]; then
+        deploy_home="$HOME"
+    fi
+    deploy_group="$(id -gn "$deploy_user" 2>/dev/null || echo "$deploy_user")"
+    # ETHORA_LOGROTATE_CONF: the tests render into a temp file.
+    conf="${ETHORA_LOGROTATE_CONF:-/etc/logrotate.d/ethora-pm2}"
+    tmp="$(mktemp)"
+    cat >"$tmp" <<EOF
+# Ethora: pm2 process logs (written by deploy/scripts/setup-node-services.sh;
+# edits are overwritten on the next update). Rotated daily or past 200 MB,
+# two weeks kept compressed, the live file truncated in place.
+$deploy_home/.pm2/logs/*.log $deploy_home/.pm2/pm2.log {
+    su $deploy_user $deploy_group
+    daily
+    maxsize 200M
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+}
+EOF
+    if [ -f "$conf" ] && cmp -s "$tmp" "$conf"; then
+        rm -f "$tmp"
+        return 0
+    fi
+    if [ "$(id -u)" -eq 0 ]; then
+        install -m 0644 -o root -g root "$tmp" "$conf" && log "pm2 log rotation written to $conf"
+    elif [ -w "$(dirname "$conf")" ]; then
+        install -m 0644 "$tmp" "$conf" && log "pm2 log rotation written to $conf"
+    else
+        sudo install -m 0644 -o root -g root "$tmp" "$conf" && log "pm2 log rotation written to $conf"
+    fi || warn "Could not write $conf; pm2 logs stay unrotated"
+    rm -f "$tmp"
+}
+ensure_pm2_logrotate
+
 fi  # ONLY_SERVICES != web
 
 log "Node.js services setup completed"

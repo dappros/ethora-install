@@ -14,6 +14,16 @@ default is not what you want.
 
 ## 2610 (development line, September 2026)
 
+**pm2 logs are rotated.** Host installs never rotated `~/.pm2/logs`; prod
+reached a 1.08 GB API log, a 0.74 GB ai-service log and a stale 7.5 GB
+error log (2026-11-21). `setup-node-services.sh` now writes
+`/etc/logrotate.d/ethora-pm2` on every install and update: rotated daily or
+as soon as a file passes 200 MB, 14 rotations kept compressed, the live file
+truncated in place so pm2 and the log shipper keep their open handles.
+Nothing to configure; the file is overwritten on each update, so local edits
+belong in a separate logrotate entry. Existing oversized logs are rotated at
+the next daily run (or at once with `sudo logrotate -f /etc/logrotate.d/ethora-pm2`).
+
 **Message translation can run on the install itself (`services.translate`).**
 The translation server that ejabberd's `mod_translate` calls used to be a
 separate deployment, reached through `services.ejabberd.translate_url`. It is

@@ -97,6 +97,10 @@ docker ps                          # databases, XMPP, MinIO
 pm2 logs backend --lines 200       # API log
 ```
 
+The pm2 logs live in `~/.pm2/logs` and are rotated by logrotate (daily or
+past 200 MB, two weeks kept as `*.log.N.gz`; the rule is
+`/etc/logrotate.d/ethora-pm2`, written by every update).
+
 ## License
 
 No key is needed. Without one the install is Ethora Core: 5 apps and 500
