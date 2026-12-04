@@ -58,6 +58,32 @@ force_update_env_var() {
     return 0
   fi
 
+  # .deploy.env holds one `export KEY="value"` line per key, and the rewrite
+  # below drops a key's old line by its prefix. A value with line breaks would
+  # leave its tail behind as bare lines, and the file would stop loading: that
+  # is how prod's file broke on 2026-11-20 (a private key pasted as a YAML
+  # block, written once correctly, then rewritten by the next refresh in the
+  # same run). Refuse such a value; the caller folds it (see the Apple key) or
+  # the operator fixes deploy.yml.
+  case "$value" in
+    *$'\n'*|*$'\r'*)
+      echo "[ERROR] refresh-deploy-env: the value of $key has line breaks; not written (.deploy.env holds one line per key)" >&2
+      return 0 ;;
+  esac
+
+  # .deploy.env holds one `export KEY="value"` line per key, and the rewrite
+  # below drops a key's old line by its prefix. A value with line breaks would
+  # leave its tail behind as bare lines, and the file would stop loading: that
+  # is how prod's file broke on 2026-11-20 (a private key pasted as a YAML
+  # block, written once correctly, then rewritten by the next refresh in the
+  # same run). Refuse such a value; the caller folds it (see the Apple key) or
+  # the operator fixes deploy.yml.
+  case "$value" in
+    *$'\n'*|*$'\r'*)
+      echo "[ERROR] refresh-deploy-env: the value of $key has line breaks; not written (.deploy.env holds one line per key)" >&2
+      return 0 ;;
+  esac
+
   # Written next to the file and renamed over it: a reader never sees it
   # truncated (a concurrent run used to read it mid-rewrite and write back a
   # copy that had lost most keys).
@@ -67,6 +93,20 @@ force_update_env_var() {
   printf 'export %s="%s"\n' "$key" "$(escape_env_value "$value")" >> "$tmp"
   chmod 600 "$tmp" 2>/dev/null || true
   chown --reference="$ENV_FILE" "$tmp" 2>/dev/null || true
+  # The new file must load the way every script loads it; otherwise keep the
+  # old one and say so.
+  if ! bash -c 'set -e; source "$1" >/dev/null' _ "$tmp" 2>/dev/null; then
+    echo "[ERROR] refresh-deploy-env: writing $key would leave .deploy.env unloadable; the file is kept as it was" >&2
+    rm -f "$tmp"
+    return 0
+  fi
+  # The new file must load the way every script loads it; otherwise keep the
+  # old one and say so.
+  if ! bash -c 'set -e; source "$1" >/dev/null' _ "$tmp" 2>/dev/null; then
+    echo "[ERROR] refresh-deploy-env: writing $key would leave .deploy.env unloadable; the file is kept as it was" >&2
+    rm -f "$tmp"
+    return 0
+  fi
   mv -f "$tmp" "$ENV_FILE"
   if [ -n "${SUDO_USER:-}" ] && [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$SUDO_USER" != "root" ] && id "$SUDO_USER" >/dev/null 2>&1; then
     chown "$SUDO_USER":"$SUDO_USER" "$ENV_FILE" 2>/dev/null || chown "$SUDO_USER" "$ENV_FILE" 2>/dev/null || true
@@ -517,8 +557,22 @@ history_access_url="$(read_config '.services.ejabberd.history_access_url // ""')
 track_presence_url="$(read_config '.services.ejabberd.track_presence_url // ""')"
 message_audit_url="$(read_config '.services.ejabberd.message_audit_url // ""')"
 # Optional mod_translate endpoint. Unlike the track URLs it is NOT derived from the
-# domain (translate service isn't present on every install); empty keeps the repo default.
+# domain (translate service isn't present on every install). Empty with the
+# install's own translate service on (services.translate.enabled) means that
+# service, which ejabberd reaches over the docker network; empty otherwise keeps
+# the repo default.
 translate_url="$(read_config '.services.ejabberd.translate_url // ""')"
+translate_internal_url="http://translate:3000/translate?"
+translate_url_clear="false"
+if [ -z "$translate_url" ]; then
+  if [ "$(read_config '.services.translate.enabled // "false"')" = "true" ]; then
+    translate_url="$translate_internal_url"
+  elif grep -qxF "export TRANSLATE_URL=\"$translate_internal_url\"" "$ENV_FILE" 2>/dev/null; then
+    # The service was switched off: drop the URL derived for it, so ejabberd
+    # goes back to the repo default instead of a container that is gone.
+    translate_url_clear="true"
+  fi
+fi
 # Optional mod_translate timeout in milliseconds; empty keeps the module default.
 translate_timeout_ms="$(read_config '.services.ejabberd.translate_timeout_ms // ""')"
 # Optional mod_translate mode (sync|async); empty keeps what the config has.
@@ -599,7 +653,11 @@ update_env_var "TRACK_MESSAGE_URL" "$track_message_url"
 update_env_var "HISTORY_ACCESS_URL" "$history_access_url"
 update_env_var "TRACK_PRESENCE_URL" "$track_presence_url"
 update_env_var "MESSAGE_AUDIT_URL" "$message_audit_url"
-update_env_var "TRANSLATE_URL" "$translate_url"
+if [ "$translate_url_clear" = "true" ]; then
+  force_update_env_var "TRANSLATE_URL" ""
+else
+  update_env_var "TRANSLATE_URL" "$translate_url"
+fi
 update_env_var "TRANSLATE_TIMEOUT_MS" "$translate_timeout_ms"
 update_env_var "TRANSLATE_MODE" "$translate_mode"
 force_update_env_var "MONGO_CACHE_ARGS" "$mongo_cache_args"

@@ -1,0 +1,28 @@
+# Ethora translate service (optional): the HTTP endpoint ejabberd's
+# mod_translate calls to translate room messages through an OpenAI-compatible
+# model. Started by install.sh / update.sh when services.translate.enabled is
+# true in deploy.yml; built from ethora-backend/services/translate. ejabberd
+# reaches it over the docker network at http://translate:3000/translate? (the
+# deploy writes that into translate_url unless services.ejabberd.translate_url
+# names another server). The endpoint has no auth, so the host port is bound
+# to localhost only.
+services:
+  translate:
+    build:
+      context: ${TRANSLATE_DIR:-../ethora-backend/services/translate}
+      dockerfile: Dockerfile
+    image: ${TRANSLATE_IMAGE:-ethora-translate:local}
+    container_name: translate
+    restart: always
+    env_file:
+      - ./generated/translate/translate.env
+    ports:
+      - "127.0.0.1:${TRANSLATE_PORT:-8040}:3000"
+    mem_limit: ${TRANSLATE_MEM_LIMIT:-256m}
+    networks:
+      - ethora-network
+
+networks:
+  ethora-network:
+    external: true
+    name: ${COMPOSE_PROJECT_NAME:-deploy}_ethora-network

@@ -2,15 +2,16 @@
 # This configuration is for testing deployment locally without SSL or domain names
 # Copy this file to deploy.yml for local testing
 
-# Path Configuration (optional - defaults to the current checkout)
+# Path Configuration (required: set paths.base)
 # - `source`: checkout / install package directory
 # - `base`: target install/update directory
-# - If `base` is omitted, the system installs into `source`
+# - `base` must be set and differ from `source`: install.sh refuses an in-place
+#   install (the git tree is overwritten on update). Data goes to ~/ethora-data.
 # - During split source/target installs, edit deploy.yml only in `source`
 # - The target install does not keep a `deploy/` directory; always run deploy scripts from `source/deploy`
 # paths:
 #   source: /path/to/ethora-monoserver
-#   base: /path/to/ethora-runtime
+#   base: /home/<you>/ethora
 
 # Domain Configuration (localhost for testing)
 domains:
@@ -100,6 +101,18 @@ services:
     enabled: false
     port: 8030
     text_model: original     # original (English) or multilingual
+  # Translate service: the HTTP endpoint ejabberd's mod_translate calls to
+  # translate room messages, run as the "translate" container (built from
+  # ethora-backend/services/translate, ~100 MB RAM). Translations come from an
+  # OpenAI-compatible model; its languages are the translate.languages list.
+  # When on and services.ejabberd.translate_url is empty, ejabberd uses it.
+  translate:
+    enabled: false
+    port: 8040               # published on 127.0.0.1 only (the endpoint has no auth)
+    api_key: ""              # empty = ai.ai_api_key
+    base_url: ""             # OpenAI-compatible base URL incl. /v1; empty = ai.ai_api_url
+    model: gpt-4o-mini
+    strict_json: true        # false if a self-hosted endpoint rejects strict json_schema
   uptime:
     enabled: true
     port: 8099
@@ -141,8 +154,9 @@ rate_limits:
   feedback_max: ""
   feedback_anon_max: ""
 
-# What the separately-installed translation server can translate into (BCP-47
-# tags), served as `translateLanguages` from GET /v1/apps/get-config. Empty ->
+# What the translation server (services.translate above, or another one) can
+# translate into (BCP-47 tags), served as `translateLanguages` from
+# GET /v1/apps/get-config. services.translate gets the same list. Empty ->
 # `[]`. The only language list the install publishes: the interface picker uses
 # the bundled subset of it, the chat picker the whole list.
 translate:
@@ -278,7 +292,7 @@ base_app:
   display_name: Ethora Test
   domain_name: ""  # app "slug" stored in MongoDB and used by the frontend as VITE_DOMAIN_NAME. Leave empty to derive automatically from domains.web
   owner_email: admin@localhost.com  # Must be a valid email shape — frontend login validation rejects TLD-less addresses
-  owner_password: admin123
+  owner_password: ""  # empty = admin.password; at least 12 characters, or the API gives the owner a random one
   start_balance: 1000000
 
 # SDK Playground (optional)

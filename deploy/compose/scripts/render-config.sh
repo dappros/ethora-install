@@ -328,6 +328,9 @@ def REFRESH_TOKEN_TTL_DAYS 7
 def REFRESH_REUSE_POLICY log_only
 def XMPP_JWT_TTL 10m
 def XMPP_JWT_WIDGET_TTL 100d
+# The bundle's Caddy sets no request body limit: the API publishes none
+# (empty), only its per-file document limit.
+def API_CLIENT_MAX_BODY_SIZE ""
 def POSTMARK_ENABLED false
 def POSTMARK_FROM_EMAIL noreply@ethoramail.com
 def POSTMARK_FROM_NAME "Ethora Platform"

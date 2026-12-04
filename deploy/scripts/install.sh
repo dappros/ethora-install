@@ -1116,6 +1116,13 @@ parse_config() {
     export UPTIME_PORT=$(yq eval '.services.uptime.port // 8099' "$CONFIG_FILE")
     # coturn (STUN/TURN for peer-to-peer calls); its settings are derived by setup-env.sh.
     export COTURN_ENABLED="$(yq eval '.services.coturn.enabled // "false"' "$CONFIG_FILE")"
+    # Translate and moderation services: setup-env.sh reads these too, but it
+    # runs as a child process, so its exports never reach the step below that
+    # builds and starts the containers.
+    export TRANSLATE_ENABLED="$(yq eval '.services.translate.enabled // "false"' "$CONFIG_FILE")"
+    export TRANSLATE_PORT="$(yq eval '.services.translate.port // 8040' "$CONFIG_FILE")"
+    export MODERATION_ENABLED="$(yq eval '.services.moderation.enabled // "false"' "$CONFIG_FILE")"
+    export MODERATION_PORT="$(yq eval '.services.moderation.port // 8030' "$CONFIG_FILE")"
     export UPTIME_POSTGRES_PORT=$(yq eval '.services.uptime.postgres_port // 5433' "$CONFIG_FILE")
     # Uptime dashboard tiles (instances)
     export UPTIME_PUBLIC_ENABLED="$(yq eval '.services.uptime.public_enabled | select(. != null)' "$CONFIG_FILE" 2>/dev/null)"; export UPTIME_PUBLIC_ENABLED="${UPTIME_PUBLIC_ENABLED:-true}"
@@ -1381,13 +1388,27 @@ parse_config() {
         warn "admin.password in deploy.yml is the template default; ignoring it and generating one"
         export ADMIN_PASSWORD=""
     fi
+    # Same for the base app owner (older local templates set it explicitly):
+    # empty falls back to admin.password below.
+    if [ "$BASE_APP_OWNER_PASSWORD" == "admin123" ]; then
+        warn "base_app.owner_password in deploy.yml is the template default; using admin.password for the base app owner"
+        export BASE_APP_OWNER_PASSWORD=""
+    fi
     if [ -z "$ADMIN_PASSWORD" ] || [ "$ADMIN_PASSWORD" == "null" ]; then
         if [ "${NON_INTERACTIVE:-false}" == "true" ]; then
             export ADMIN_PASSWORD=$(openssl rand -base64 16)
+            ADMIN_PASSWORD_GENERATED=true
             log "Generated admin password (non-interactive mode)"
         else
             read -sp "Enter admin password: " ADMIN_PASSWORD
             echo
+            # With no base_app.owner_password this is also the base app
+            # owner's, which the API refuses under 12 characters.
+            while [ -z "$BASE_APP_OWNER_PASSWORD" ] && [ "${#ADMIN_PASSWORD}" -lt 12 ]; do
+                warn "The admin password is also the base app owner's web login and needs at least 12 characters"
+                read -sp "Enter admin password: " ADMIN_PASSWORD
+                echo
+            done
             export ADMIN_PASSWORD
         fi
     fi
@@ -1579,6 +1600,10 @@ export FIREBASE_WEB_APP_ID="${FIREBASE_WEB_APP_ID:-}"
 export FIREBASE_WEB_MEASUREMENT_ID="${FIREBASE_WEB_MEASUREMENT_ID:-}"
 export UPTIME_ENABLED="${UPTIME_ENABLED:-false}"
 export COTURN_ENABLED="${COTURN_ENABLED:-false}"
+export TRANSLATE_ENABLED="${TRANSLATE_ENABLED:-false}"
+export TRANSLATE_PORT="${TRANSLATE_PORT:-8040}"
+export MODERATION_ENABLED="${MODERATION_ENABLED:-false}"
+export MODERATION_PORT="${MODERATION_PORT:-8030}"
 export UPTIME_PORT="${UPTIME_PORT:-8099}"
 export UPTIME_POSTGRES_PORT="${UPTIME_POSTGRES_PORT:-5433}"
 export UPTIME_DATABASE_URL="${UPTIME_DATABASE_URL:-}"
@@ -2118,6 +2143,14 @@ EOF
         docker-compose -f "$DEPLOY_DIR/docker-compose.moderation.yml" up -d --build || warn "Failed to start the moderation service"
     fi
 
+    # Translate service (mod_translate's endpoint, services.translate): its env
+    # was rendered by setup-env.sh above.
+    if [ "${TRANSLATE_ENABLED:-false}" == "true" ] && [ -f "$DEPLOY_DIR/docker-compose.translate.yml" ]; then
+        log "Building and starting the translate service..."
+        export TRANSLATE_DIR="${TRANSLATE_DIR:-${BACKEND_DIR:-$ROOT_DIR/ethora-backend}/services/translate}"
+        docker-compose -f "$DEPLOY_DIR/docker-compose.translate.yml" up -d --build || warn "Failed to start the translate service"
+    fi
+
     # coturn (STUN/TURN for peer-to-peer calls): its config was rendered by setup-env.sh above.
     if [ "${COTURN_ENABLED:-false}" == "true" ] && [ -f "$DEPLOY_DIR/docker-compose.coturn.yml" ]; then
         log "Starting coturn (STUN/TURN for peer-to-peer calls)..."
@@ -2246,8 +2279,28 @@ EOF
     fi
     echo
     info "Admin Credentials:"
-    echo "  Email: $ADMIN_EMAIL"
-    echo "  Password: [as configured in deploy.yml]"
+    # The web app signs in the base app owner (base_app.owner_email), not the
+    # platform account (admin.email). The API refuses an owner password under
+    # 12 characters or equal to the e-mail and gives the owner a random one
+    # (ethora-backend config/baseAppOwner.ts).
+    local owner_email="${BASE_APP_OWNER_EMAIL:-$ADMIN_EMAIL}"
+    local owner_password="${BASE_APP_OWNER_PASSWORD:-$ADMIN_PASSWORD}"
+    echo "  Web app login: $owner_email"
+    if [ "${#owner_password}" -ge 12 ] \
+      && [ "$(printf '%s' "$owner_password" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$owner_email" | tr '[:upper:]' '[:lower:]')" ]; then
+        # parse_config fills an empty owner password with the admin one.
+        if [ "$owner_password" != "$ADMIN_PASSWORD" ]; then
+            echo "  Password: base_app.owner_password in deploy.yml"
+        elif [ "${ADMIN_PASSWORD_GENERATED:-false}" != "true" ]; then
+            echo "  Password: the admin password (admin.password in deploy.yml, or the one entered above)"
+        else
+            echo "  Password: generated and not shown; set one with:"
+            echo "    sudo $SCRIPT_DIR/admin-reset.sh set-password --email $owner_email"
+        fi
+    else
+        echo "  Password: random (base_app.owner_password is under 12 characters or equal to the e-mail); set one with:"
+        echo "    sudo $SCRIPT_DIR/admin-reset.sh set-password --email $owner_email"
+    fi
     if [ "$XMPP_DOMAIN" == "localhost" ]; then
         echo "  Ejabberd Admin: admin@localhost / $XMPP_ADMIN_PASSWORD"
     else

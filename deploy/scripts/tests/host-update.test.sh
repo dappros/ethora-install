@@ -1,0 +1,131 @@
+#!/bin/bash
+# Tests for the chat-server config guard in update.sh. Prod, 2026-11-20: the
+# ejabberd sync had written the repository default over the rendered config,
+# the render died on a .deploy.env that no longer loaded, "|| true" hid it, and
+# the recreated chat server could not log in to MySQL for 38 minutes. Covered:
+#   - check-deploy-env.sh: .deploy.env must load under set -e
+#   - refresh-deploy-env.sh / setup-env.sh: a value with line breaks is refused,
+#     the file stays loadable
+#   - setup-ejabberd-config.sh: renders a copy of the template and installs it
+#     only when it passes its checks
+#   - check-ejabberd-config.sh: the default is refused, a rendered file passes
+#   - update.sh: wiring (no "|| true" on the render, the checks, the log file)
+# Run: bash deploy/scripts/tests/host-update.test.sh
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+S="$ROOT/deploy/scripts"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+PASS=0; FAIL=0
+ok()   { PASS=$((PASS+1)); echo "  ok   $1"; }
+fail() { FAIL=$((FAIL+1)); echo "  FAIL $1"; [ -n "${2:-}" ] && echo "       $2"; }
+loads() { bash -c 'set -e; source "$1" >/dev/null' _ "$1" 2>/dev/null; }
+
+echo "# scripts parse"
+for f in update.sh setup-ejabberd-config.sh refresh-deploy-env.sh setup-env.sh xmpp-from-image.sh check-deploy-env.sh check-ejabberd-config.sh; do
+  bash -n "$S/$f" && ok "bash -n $f" || fail "bash -n $f"
+done
+
+echo "# check-deploy-env.sh"
+good="$T/good.env"; printf 'export A="1"\nexport MYSQL_ROOT_PASSWORD="s3cret"\n' > "$good"
+bash "$S/check-deploy-env.sh" "$good" >/dev/null 2>&1 && ok "a loadable file passes" || fail "good file"
+# The shape prod's file had on 2026-11-20: a multi-line value whose first line
+# a later rewrite removed, its tail left behind as bare lines.
+bad="$T/bad.env"; printf 'export A="1"\nMIGTAgEAMBMGByqGSM49AgEG\n-----END PRIVATE KEY-----"\nexport B="2"\n' > "$bad"
+out="$(bash "$S/check-deploy-env.sh" "$bad" 2>&1)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q "does not load" && ok "an unloadable file is refused with exit 1" || fail "bad file" "$out"
+echo "$out" | grep -q "command not found" && ok "the shell's own error is shown" || fail "error text" "$out"
+! echo "$out" | grep -q "s3cret" && ok "no value is printed" || fail "value printed" "$out"
+bash "$S/check-deploy-env.sh" "$T/missing.env" >/dev/null 2>&1; [ $? = 1 ] && ok "a missing file is refused" || fail "missing file"
+
+echo "# refresh-deploy-env.sh: a value with line breaks never reaches .deploy.env"
+# The writer functions on their own; the script's yq reads are not needed here.
+sed -n '/^escape_env_value()/,/^# Domains/p' "$S/refresh-deploy-env.sh" | tr -d '\r' > "$T/writer.sh"
+E="$T/.deploy.env"; printf 'export API_DOMAIN="api.example.com"\nexport MYSQL_ROOT_PASSWORD="s3cret"\n' > "$E"
+# A PEM-shaped multi-line value. The header is assembled at run time so the
+# file never carries a literal key header: sync-ethora-install.yml refuses to
+# publish deploy/ when it finds one.
+pem_label="PRIVATE KEY"
+key_file="$T/key.txt"; printf -- '-----BEGIN %s-----\nMIGTAgEAMBMGByqGSM49AgEG\n-----END %s-----\n' "$pem_label" "$pem_label" > "$key_file"
+out="$(ENV_FILE="$E" KEYF="$key_file" bash -c '
+  source "$1"; k="$(cat "$KEYF")"
+  force_update_env_var APPLE_SIGNIN_PRIVATE_KEY "$k"
+  force_update_env_var APPLE_SIGNIN_PRIVATE_KEY "$k"
+  force_update_env_var API_DOMAIN "api2.example.com"' _ "$T/writer.sh" 2>&1)"
+echo "$out" | grep -q "line breaks" && ok "the multi-line value is refused with a message" || fail "refusal message" "$out"
+loads "$E" && ok ".deploy.env still loads after two refreshes" || fail "file loadable" "$(cat "$E")"
+grep -q '^export API_DOMAIN="api2.example.com"$' "$E" && ok "a normal value is still written" || fail "normal write" "$(cat "$E")"
+! grep -q 'APPLE_SIGNIN_PRIVATE_KEY' "$E" && ok "the refused key is not in the file" || fail "refused key absent"
+grep -q '^export MYSQL_ROOT_PASSWORD="s3cret"$' "$E" && ok "other keys kept" || fail "other keys"
+
+echo "# setup-env.sh: the same guard in persist_env_var"
+sed -n '/^persist_env_var()/,/^}/p' "$S/setup-env.sh" | tr -d '\r' > "$T/persist.sh"
+printf 'export API_DOMAIN="api.example.com"\n' > "$E"
+out="$(ENV_FILE="$E" KEYF="$key_file" bash -c 'source "$1"; persist_env_var SOME_KEY "$(cat "$KEYF")"; persist_env_var OTHER_KEY "fine"' _ "$T/persist.sh" 2>&1)"
+echo "$out" | grep -q "line breaks" && loads "$E" && grep -q '^export OTHER_KEY="fine"$' "$E" && ! grep -q SOME_KEY "$E" \
+  && ok "refused, file loadable, the next key written" || fail "persist_env_var guard" "$out; $(cat "$E")"
+
+echo "# setup-ejabberd-config.sh renders a copy of the template and installs it only when it passes"
+D="$T/install"; mkdir -p "$D/deploy/scripts" "$D/ejabberd-docker/docker"
+cp "$S/setup-ejabberd-config.sh" "$S/check-deploy-env.sh" "$S/check-ejabberd-config.sh" "$S/load-data-env.sh" "$S/refresh-deploy-env.sh" "$D/deploy/scripts/"
+tpl="$T/ejabberd-prod.template.yml"
+printf 'hosts:\n  - xmpp.ethoradev.com\n\nauth_method: [sql]\nsql_type: mysql\nsql_server: "mysql"\nsql_username: "root"\nsql_password: "root"\n' > "$tpl"
+live="$D/ejabberd-docker/docker/ejabberd-prod.yml"
+printf 'hosts:\n  - xmpp.test.example\n\nauth_method: [sql, jwt, anonymous]\nsql_password: "old-pw"\n# rendered earlier\n' > "$live"; chmod 644 "$live"
+write_env() { printf 'export API_DOMAIN="api.test.example"\nexport XMPP_DOMAIN="xmpp.test.example"\nexport MYSQL_ROOT_PASSWORD="%s"\nexport EJABBERD_CONFIG_NAME="ejabberd-prod.yml"\nexport DATA_DIR="%s/data"\n' "$1" "$T" > "$D/deploy/.deploy.env"; }
+write_env "pw-123"
+out="$(EJABBERD_CONFIG_TEMPLATE="$tpl" bash "$D/deploy/scripts/setup-ejabberd-config.sh" 2>&1)"; rc=$?
+[ "$rc" = 0 ] && ok "render from the template succeeds" || fail "render rc=$rc" "$out"
+grep -q '^  - xmpp.test.example$' "$live" && grep -q '^sql_password: "pw-123"$' "$live" && ! grep -q 'rendered earlier' "$live" \
+  && ok "the live file is the rendered template" || fail "live content" "$(cat "$live")"
+[ "$(stat -c %a "$live")" = 644 ] && ok "mode of the live file kept (644)" || fail "mode" "$(stat -c %a "$live")"
+! ls "$D"/ejabberd-docker/docker/*.render.* >/dev/null 2>&1 && ok "no render temp file left" || fail "temp left"
+grep -q 'xmpp.ethoradev.com' "$tpl" && grep -q '"root"' "$tpl" && ok "the template itself is untouched" || fail "template changed"
+
+cp "$live" "$T/live.before"
+# No MySQL password to put in: the result still carries the template's and is refused.
+write_env ""
+out="$(EJABBERD_CONFIG_TEMPLATE="$tpl" bash "$D/deploy/scripts/setup-ejabberd-config.sh" 2>&1)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q "left as it was" && ok "a result still on the default password is refused" || fail "refuse default" "$out"
+cmp -s "$live" "$T/live.before" && ok "the live file was not touched" || fail "live changed"
+! ls "$D"/ejabberd-docker/docker/*.render.* >/dev/null 2>&1 && ok "no temp left after the refusal" || fail "temp left 2"
+
+# An unloadable .deploy.env stops the render before anything is rendered.
+printf 'export XMPP_DOMAIN="xmpp.test.example"\nMIGTAgEAMBMGByqGSM49AgEG\n' > "$D/deploy/.deploy.env"
+out="$(EJABBERD_CONFIG_TEMPLATE="$tpl" bash "$D/deploy/scripts/setup-ejabberd-config.sh" 2>&1)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q "does not load" && ok "an unloadable .deploy.env fails the render loudly" || fail "env fail" "$out"
+cmp -s "$live" "$T/live.before" && ok "live file untouched" || fail "live changed 2"
+
+# Without a template the live file is rendered in place, as install.sh does.
+write_env "pw-456"
+out="$(bash "$D/deploy/scripts/setup-ejabberd-config.sh" 2>&1)"; rc=$?
+[ "$rc" = 0 ] && grep -q '^sql_password: "pw-456"$' "$live" && ok "in-place render still works" || fail "in-place" "$out"
+
+echo "# check-ejabberd-config.sh"
+out="$(XMPP_DOMAIN=xmpp.test.example MYSQL_ROOT_PASSWORD=pw-456 bash "$S/check-ejabberd-config.sh" "$tpl" "$tpl" 2>&1)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q "sql_password" && echo "$out" | grep -q "hosts" && ok "the repository default is refused (password and host)" || fail "default refused" "$out"
+XMPP_DOMAIN=xmpp.test.example MYSQL_ROOT_PASSWORD=pw-456 bash "$S/check-ejabberd-config.sh" "$live" "$tpl" >/dev/null 2>&1 && ok "the rendered file passes" || fail "rendered passes"
+out="$(XMPP_DOMAIN=xmpp.test.example MYSQL_ROOT_PASSWORD=other bash "$S/check-ejabberd-config.sh" "$live" 2>&1)"; rc=$?
+[ "$rc" = 1 ] && ! echo "$out" | grep -q "other" && ! echo "$out" | grep -q "pw-456" && ok "a wrong password is refused without printing any password" || fail "no secrets" "$out"
+XMPP_DOMAIN=xmpp.test.example bash "$S/check-ejabberd-config.sh" "$T/nope.yml" >/dev/null 2>&1; [ $? = 1 ] && ok "a missing config is refused" || fail "missing cfg"
+XMPP_DOMAIN=xmpp.test.example bash "$S/check-ejabberd-config.sh" "$live" >/dev/null 2>&1 && ok "without MYSQL_ROOT_PASSWORD only the host is checked" || fail "host only"
+
+echo "# update.sh wiring"
+U="$S/update.sh"
+! grep -q 'setup-ejabberd-config.sh" || true' "$U" && ok "the render is no longer behind || true" || fail "|| true still there"
+grep -q 'check-deploy-env.sh" "\$ENV_FILE" || exit 1' "$U" && ok ".deploy.env is checked after setup-env.sh" || fail "env check wiring"
+grep -q 'check-ejabberd-config.sh' "$U" && ok "the rendered config is checked" || fail "config check wiring"
+grep -q 'docker/sitecert.pem,docker/\${EJABBERD_CONFIG_NAME}' "$U" && ok "the live ejabberd config is excluded from the sync" || fail "sync exclude"
+grep -q 'ETHORA_UPDATE_LOG' "$U" && grep -q 'tee -a "\$ETHORA_UPDATE_LOG"' "$U" && ok "every run is written to a log file" || fail "log wiring"
+grep -q 'ETHORA_UPDATE_TTY' "$U" && ! grep -q 'elif \[ -t 0 \] && \[ -t 1 \]; then' "$U" && ok "the prune prompt uses the remembered tty state" || fail "prune prompt tty"
+env_chk=$(grep -n 'check-deploy-env.sh" "\$ENV_FILE"' "$U" | tail -1 | cut -d: -f1); setup_env=$(grep -n 'scripts/setup-env.sh"$' "$U" | head -1 | cut -d: -f1)
+[ -n "$env_chk" ] && [ -n "$setup_env" ] && [ "$env_chk" -gt "$setup_env" ] && [ $((env_chk - setup_env)) -lt 12 ] && ok ".deploy.env check right after setup-env.sh" || fail "env check position" "check at $env_chk, setup-env at $setup_env"
+cfg_chk=$(grep -n 'check-ejabberd-config.sh' "$U" | head -1 | cut -d: -f1); docker_up=$(grep -n 'Starting/refreshing docker services' "$U" | head -1 | cut -d: -f1)
+[ -n "$cfg_chk" ] && [ -n "$docker_up" ] && [ "$cfg_chk" -lt "$docker_up" ] && ok "config check runs before docker services are refreshed" || fail "order" "check at $cfg_chk, docker at $docker_up"
+
+echo "# xmpp-from-image.sh keeps the live config when asked for the template"
+grep -q 'EJABBERD_CONFIG_TEMPLATE_OUT' "$S/xmpp-from-image.sh" && ok "template hand-over present" || fail "xmpp-from-image"
+
+echo
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]

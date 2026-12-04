@@ -104,7 +104,11 @@ services:
     # Private images need `docker login ghcr.io` on the host before install.
     mode: source
     image: docker.io/dappros/ethora-api:2610
-    # Nginx request body limit for API uploads such as avatars and attachments.
+    # Nginx request body limit for API uploads such as avatars, attachments and
+    # the documents uploaded to an Agent's knowledge: one upload of up to 10
+    # files must fit in it. The per-file document limit is a Server setting
+    # in the admin panel (DOCS_UPLOAD_MAX_FILE_SIZE_MB, 25 MB unless changed)
+    # and has to stay below this number; the API publishes both to the panel.
     client_max_body_size: 50M
     # Email TLD validation policy (controls Joi `string().email()` strictness on
     # signup, login, and batch user creation endpoints).
@@ -234,6 +238,18 @@ services:
     enabled: false
     port: 8030
     text_model: original     # original (English) or multilingual
+  # Translate service: the HTTP endpoint ejabberd's mod_translate calls to
+  # translate room messages, run as the "translate" container (built from
+  # ethora-backend/services/translate, ~100 MB RAM). Translations come from an
+  # OpenAI-compatible model; its languages are the translate.languages list.
+  # When on and services.ejabberd.translate_url is empty, ejabberd uses it.
+  translate:
+    enabled: false
+    port: 8040               # published on 127.0.0.1 only (the endpoint has no auth)
+    api_key: ""              # empty = ai.ai_api_key
+    base_url: ""             # OpenAI-compatible base URL incl. /v1; empty = ai.ai_api_url
+    model: gpt-4o-mini
+    strict_json: true        # false if a self-hosted endpoint rejects strict json_schema
   uptime:
     enabled: true
     port: 8099
@@ -342,7 +358,9 @@ services:
     # scripts build it from domains.api + services.backend.port.
     # Example (prod): https://api.example.com/v1/chats/message-audit
     message_audit_url: ""
-    # Optional: mod_translate endpoint. Set per-install; empty keeps the repo default.
+    # Optional: mod_translate endpoint, for a translation server outside this
+    # install. Empty = this install's translate service when
+    # services.translate.enabled, else the repo default.
     translate_url: ""
     # Optional: how long mod_translate waits for one message's translation before
     # delivering the message untranslated, in milliseconds. Empty keeps the module
@@ -456,8 +474,9 @@ rate_limits:
   feedback_anon_max: ""
 
 # LANGUAGES
-# `languages` is what the separately-installed translation server can translate
-# INTO, as BCP-47 tags. Served to clients in the `translateLanguages` field of
+# `languages` is what the translation server (services.translate, or the one
+# services.ejabberd.translate_url points at) can translate INTO, as BCP-47
+# tags. services.translate is configured with the same list. Served to clients in the `translateLanguages` field of
 # GET /v1/apps/get-config.
 #
 # This is the ONLY language list the install publishes. Clients use it twice,
@@ -670,11 +689,12 @@ storage:
 # Path Configuration
 # - `source`: checkout / install package directory (the deploy.yml you edit lives here)
 # - `base`: target install/update directory
-# - If `base` is omitted, the system installs into `source`
+# - `base` must be set and differ from `source`: install.sh refuses an in-place
+#   install (the git tree is overwritten on update)
 # - During split source/target installs, edit deploy.yml only in `source`
 # - The target install does not keep a `deploy/` directory; always run deploy scripts from `source/deploy`
 paths:
-  base: /home/ubuntu/ethora     # Target dir for installs and updates. If empty, source dir will be used.
+  base: /home/ubuntu/ethora     # Target dir for installs and updates. Required; must differ from source.
   source: /home/ubuntu/ethora-install-shared  # Source dir containing the git checkout or unpacked install bundle.
 
 # Base App Configuration (created on first run)

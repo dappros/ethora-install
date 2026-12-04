@@ -44,6 +44,10 @@ fi
 # Source environment variables
 ENV_FILE="$DEPLOY_DIR/.deploy.env"
 if [ -f "$ENV_FILE" ]; then
+    # A file that does not load (a value with line breaks, an unbalanced
+    # quote) used to kill this script right here under set -e, unnoticed
+    # behind update.sh's "|| true" (prod, 2026-11-20). Say so and fail.
+    bash "$SCRIPT_DIR/check-deploy-env.sh" "$ENV_FILE" || exit 1
     source "$ENV_FILE"
 else
     warn "Environment file not found: $ENV_FILE. Ejabberd config may not be updated correctly."
@@ -69,6 +73,27 @@ log "Configuring Ejabberd for domain: $XMPP_DOMAIN"
 # Get Ejabberd directory + config name from environment or use defaults
 EJABBERD_DIR="${EJABBERD_DIR:-$ROOT_DIR/ejabberd-docker}"
 EJABBERD_CONFIG="$EJABBERD_DIR/docker/$EJABBERD_CONFIG_NAME"
+
+# Where the render starts from. update.sh hands over the repository default
+# (EJABBERD_CONFIG_TEMPLATE: the source mirror's copy, or the file the image
+# ships); this script then renders a copy of it next to the live file, checks
+# the result and renames it over the live file in one step, so the config the
+# chat server runs on is never the plain default or half rendered, whatever
+# fails in between. Without a template (install.sh, a run by hand) the live
+# file is rendered in place as before.
+RENDER_TEMPLATE="${EJABBERD_CONFIG_TEMPLATE:-}"
+RENDER_TARGET="$EJABBERD_CONFIG"
+if [ -n "$RENDER_TEMPLATE" ]; then
+    if [ ! -s "$RENDER_TEMPLATE" ]; then
+        echo "[ERROR] EJABBERD_CONFIG_TEMPLATE is set but $RENDER_TEMPLATE is missing or empty" >&2
+        exit 1
+    fi
+    RENDER_TARGET="$(mktemp "$EJABBERD_CONFIG.render.XXXXXX")"
+    cp "$RENDER_TEMPLATE" "$RENDER_TARGET"
+    # A failed run leaves no half-rendered copy behind; the live file is untouched.
+    trap '[ "$RENDER_TARGET" = "$EJABBERD_CONFIG" ] || rm -f "$RENDER_TARGET"' EXIT
+    log "Rendering a copy of $RENDER_TEMPLATE; the live file is replaced only when the result passes its checks"
+fi
 
 log "Ejabberd directory: $EJABBERD_DIR"
 log "Ejabberd config file: $EJABBERD_CONFIG"
@@ -263,6 +288,26 @@ update_translate_url() {
     if [ ! -f "$cfg" ]; then
         return 0
     fi
+    # A config without an active mod_translate block (ejabberd-local.yml ships
+    # it commented out) would leave the URL nowhere to go and the module off:
+    # add the block as the first entry under modules:. The sed below fills in
+    # the URL.
+    if ! grep -qE '^[[:space:]]+mod_translate:' "$cfg"; then
+        if grep -qE '^modules:' "$cfg"; then
+            awk '
+                { print }
+                /^modules:/ && !done {
+                    print "  mod_translate:"
+                    print "    translate_url: \"\""
+                    done = 1
+                }' "$cfg" > "$cfg.tmp" && cat "$cfg.tmp" > "$cfg" && rm -f "$cfg.tmp" \
+              || warn "Failed to enable mod_translate in $cfg"
+            log "Enabled mod_translate in $cfg"
+        else
+            warn "No modules: section in $cfg; mod_translate not enabled"
+            return 0
+        fi
+    fi
     # Replace only the active (non-commented) translate_url line, preserving indent.
     sed_i "s|^\([[:space:]]*\)translate_url:.*|\1translate_url: \"${TRANSLATE_URL}\"|" "$cfg" \
       || warn "Failed to update translate_url in $cfg"
@@ -421,62 +466,62 @@ if [ "$XMPP_DOMAIN" == "localhost" ]; then
         # When EJABBERD_CONFIG_NAME is ejabberd-local.yml, source and destination
         # are the same file; cp errors out and (with set -e) aborts the script
         # before any url/secret rendering happens. Render in place instead.
-        if [ "$EJABBERD_DIR/docker/ejabberd-local.yml" != "$EJABBERD_CONFIG" ]; then
-            cp "$EJABBERD_DIR/docker/ejabberd-local.yml" "$EJABBERD_CONFIG"
+        if [ -z "$RENDER_TEMPLATE" ] && [ "$EJABBERD_DIR/docker/ejabberd-local.yml" != "$EJABBERD_CONFIG" ]; then
+            cp "$EJABBERD_DIR/docker/ejabberd-local.yml" "$RENDER_TARGET"
             log "Copied ejabberd-local.yml -> $EJABBERD_CONFIG (configured for localhost)"
         else
             log "Config is ejabberd-local.yml itself; rendering in place"
         fi
-        update_api_acl_admin_jid "$EJABBERD_CONFIG"
-        update_sql_password "$EJABBERD_CONFIG"
-        update_tracking_urls_and_secret "$EJABBERD_CONFIG"
-        update_offline_post_urls_and_secret "$EJABBERD_CONFIG"
-        update_certfiles_path "$EJABBERD_CONFIG"
-        update_translate_url "$EJABBERD_CONFIG"
-        update_translate_timeout "$EJABBERD_CONFIG"
-        update_translate_mode "$EJABBERD_CONFIG"
-        update_jwt_auth "$EJABBERD_CONFIG"
-        update_redis_server "$EJABBERD_CONFIG"
+        update_api_acl_admin_jid "$RENDER_TARGET"
+        update_sql_password "$RENDER_TARGET"
+        update_tracking_urls_and_secret "$RENDER_TARGET"
+        update_offline_post_urls_and_secret "$RENDER_TARGET"
+        update_certfiles_path "$RENDER_TARGET"
+        update_translate_url "$RENDER_TARGET"
+        update_translate_timeout "$RENDER_TARGET"
+        update_translate_mode "$RENDER_TARGET"
+        update_jwt_auth "$RENDER_TARGET"
+        update_redis_server "$RENDER_TARGET"
     else
         warn "ejabberd-local.yml not found, using existing config"
     fi
 else
     log "Updating Ejabberd config for domain: $XMPP_DOMAIN"
     # For production, update the hosts line using sed
-    if [ -f "$EJABBERD_CONFIG" ]; then
+    if [ -f "$RENDER_TARGET" ]; then
         # Simple sed replacement - find hosts: line and the next line with domain
-        sed_i "/^hosts:/,/^[a-z]/s/^  -.*/  - $XMPP_DOMAIN/" "$EJABBERD_CONFIG" || \
-        sed_i "s/^  - .*/  - $XMPP_DOMAIN/" "$EJABBERD_CONFIG" || \
+        sed_i "/^hosts:/,/^[a-z]/s/^  -.*/  - $XMPP_DOMAIN/" "$RENDER_TARGET" || \
+        sed_i "s/^  - .*/  - $XMPP_DOMAIN/" "$RENDER_TARGET" || \
         warn "Could not automatically update Ejabberd hosts - manual edit may be needed"
         log "Updated Ejabberd hosts to: $XMPP_DOMAIN"
         # Show the result for quick troubleshooting (helps when multiple ejabberd.yml files exist).
-        grep -n "^hosts:" -A2 "$EJABBERD_CONFIG" || true
-        update_api_acl_admin_jid "$EJABBERD_CONFIG"
-        update_sql_password "$EJABBERD_CONFIG"
-        update_tracking_urls_and_secret "$EJABBERD_CONFIG"
-        update_offline_post_urls_and_secret "$EJABBERD_CONFIG"
-        update_certfiles_path "$EJABBERD_CONFIG"
-        update_translate_url "$EJABBERD_CONFIG"
-        update_translate_timeout "$EJABBERD_CONFIG"
-        update_translate_mode "$EJABBERD_CONFIG"
-        update_jwt_auth "$EJABBERD_CONFIG"
-        update_redis_server "$EJABBERD_CONFIG"
+        grep -n "^hosts:" -A2 "$RENDER_TARGET" || true
+        update_api_acl_admin_jid "$RENDER_TARGET"
+        update_sql_password "$RENDER_TARGET"
+        update_tracking_urls_and_secret "$RENDER_TARGET"
+        update_offline_post_urls_and_secret "$RENDER_TARGET"
+        update_certfiles_path "$RENDER_TARGET"
+        update_translate_url "$RENDER_TARGET"
+        update_translate_timeout "$RENDER_TARGET"
+        update_translate_mode "$RENDER_TARGET"
+        update_jwt_auth "$RENDER_TARGET"
+        update_redis_server "$RENDER_TARGET"
     else
         warn "ejabberd.yml not found, creating from template..."
         if [ -f "$ROOT_DIR/ejabberd-docker/docker/ejabberd-prod.yml" ]; then
-            cp "$ROOT_DIR/ejabberd-docker/docker/ejabberd-prod.yml" "$EJABBERD_CONFIG"
-            sed_i "s/^  - .*/  - $XMPP_DOMAIN/" "$EJABBERD_CONFIG"
-            grep -n "^hosts:" -A2 "$EJABBERD_CONFIG" || true
-            update_api_acl_admin_jid "$EJABBERD_CONFIG"
-            update_sql_password "$EJABBERD_CONFIG"
-            update_tracking_urls_and_secret "$EJABBERD_CONFIG"
-            update_offline_post_urls_and_secret "$EJABBERD_CONFIG"
-            update_certfiles_path "$EJABBERD_CONFIG"
-            update_translate_url "$EJABBERD_CONFIG"
-            update_translate_timeout "$EJABBERD_CONFIG"
-            update_translate_mode "$EJABBERD_CONFIG"
-        update_jwt_auth "$EJABBERD_CONFIG"
-        update_redis_server "$EJABBERD_CONFIG"
+            cp "$ROOT_DIR/ejabberd-docker/docker/ejabberd-prod.yml" "$RENDER_TARGET"
+            sed_i "s/^  - .*/  - $XMPP_DOMAIN/" "$RENDER_TARGET"
+            grep -n "^hosts:" -A2 "$RENDER_TARGET" || true
+            update_api_acl_admin_jid "$RENDER_TARGET"
+            update_sql_password "$RENDER_TARGET"
+            update_tracking_urls_and_secret "$RENDER_TARGET"
+            update_offline_post_urls_and_secret "$RENDER_TARGET"
+            update_certfiles_path "$RENDER_TARGET"
+            update_translate_url "$RENDER_TARGET"
+            update_translate_timeout "$RENDER_TARGET"
+            update_translate_mode "$RENDER_TARGET"
+        update_jwt_auth "$RENDER_TARGET"
+        update_redis_server "$RENDER_TARGET"
         else
             warn "No Ejabberd template found"
         fi
@@ -484,6 +529,34 @@ else
 fi
 
 log "Ejabberd configuration updated"
+
+# The result must be this install's config before anything runs on it: the
+# SQL password from .deploy.env and the install's XMPP host. A template render
+# that fails the check is thrown away and the live file stays as it was; an
+# in-place render that fails is reported (the file is already changed) and
+# update.sh stops before docker touches the chat server.
+if ! MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-}" XMPP_DOMAIN="$XMPP_DOMAIN" \
+     bash "$SCRIPT_DIR/check-ejabberd-config.sh" "$RENDER_TARGET" "$RENDER_TEMPLATE"; then
+    if [ "$RENDER_TARGET" != "$EJABBERD_CONFIG" ]; then
+        echo "[ERROR] The rendered ejabberd config failed its checks; $EJABBERD_CONFIG is left as it was" >&2
+    else
+        echo "[ERROR] $EJABBERD_CONFIG failed its checks after the render" >&2
+    fi
+    exit 1
+fi
+if [ "$RENDER_TARGET" != "$EJABBERD_CONFIG" ]; then
+    # Same owner and mode as the file it replaces: the container reads it as
+    # its own user, and mktemp's 600 would lock it out. 644 for a first render.
+    if [ -f "$EJABBERD_CONFIG" ]; then
+        chmod --reference="$EJABBERD_CONFIG" "$RENDER_TARGET" 2>/dev/null || chmod 644 "$RENDER_TARGET"
+        chown --reference="$EJABBERD_CONFIG" "$RENDER_TARGET" 2>/dev/null || true
+    else
+        chmod 644 "$RENDER_TARGET"
+    fi
+    mv -f "$RENDER_TARGET" "$EJABBERD_CONFIG"
+    RENDER_TARGET="$EJABBERD_CONFIG"
+    log "Rendered config in place: $EJABBERD_CONFIG"
+fi
 
 # Note: Updating the host config file is not enough if the Ejabberd container isn't restarted.
 # The most common pitfall is running docker-compose from $ROOT_DIR and using a relative compose path,

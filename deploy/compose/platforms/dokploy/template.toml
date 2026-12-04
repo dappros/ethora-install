@@ -1057,6 +1057,9 @@ def REFRESH_TOKEN_TTL_DAYS 7
 def REFRESH_REUSE_POLICY log_only
 def XMPP_JWT_TTL 10m
 def XMPP_JWT_WIDGET_TTL 100d
+# The bundle's Caddy sets no request body limit: the API publishes none
+# (empty), only its per-file document limit.
+def API_CLIENT_MAX_BODY_SIZE ""
 def POSTMARK_ENABLED false
 def POSTMARK_FROM_EMAIL noreply@ethoramail.com
 def POSTMARK_FROM_NAME "Ethora Platform"
@@ -2341,6 +2344,11 @@ CRAWLER_CALLBACK_SECRET={{CRAWLER_CALLBACK_SECRET}}
 
 DOCS_PARSE_URL=http://localhost:{{DOCS_PARSE_PORT}}
 DOCS_PARSE_SECRET={{DOCS_PARSE_SECRET}}
+# The proxy's request body limit on the API host (nginx client_max_body_size,
+# deploy.yml services.backend.client_max_body_size). The API publishes it with
+# the document upload limits, so the admin panel can refuse an upload before
+# sending it. Empty = the proxy sets no limit (the compose bundle's Caddy).
+API_MAX_REQUEST_BODY_SIZE={{API_CLIENT_MAX_BODY_SIZE}}
 
 CF_TURNSTILE_SECRET={{TURNSTILE_SECRET_KEY}}
 

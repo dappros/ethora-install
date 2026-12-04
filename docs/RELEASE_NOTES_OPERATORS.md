@@ -14,6 +14,69 @@ default is not what you want.
 
 ## 2610 (development line, September 2026)
 
+**Message translation can run on the install itself (`services.translate`).**
+The translation server that ejabberd's `mod_translate` calls used to be a
+separate deployment, reached through `services.ejabberd.translate_url`. It is
+now part of the platform (`ethora-backend/services/translate`) and runs as the
+optional `translate` container, about 100 MB of RAM, published on 127.0.0.1
+only since the endpoint has no auth. To turn it on:
+
+```yaml
+services:
+  translate:
+    enabled: true
+    api_key: ""        # empty = ai.ai_api_key
+    base_url: ""       # OpenAI-compatible, incl. /v1; empty = ai.ai_api_url
+    model: gpt-4o-mini
+
+translate:
+  languages: "en-CA,fr-CA,es-US"   # what clients are offered, and what the service translates into
+```
+
+then run `update.sh`. With `services.ejabberd.translate_url` left empty,
+ejabberd is pointed at the container (`http://translate:3000/translate?`); a
+URL set there still wins, so installs that use an external translation server
+keep it. Switching the service off removes the container and drops the derived
+URL. `validate.sh` warns when the service is on and `translate.languages` is
+empty (clients would hide the chat language picker).
+
+**Document uploads: one limit, stated everywhere.** Documents uploaded to an
+Agent's knowledge (`POST /v2/apps/:appId/sources/docs`) used to run into
+three different ceilings: nginx's request limit on the API host (50M), the
+API's own 50 MB per file and the parser's 25 MB per file, and a file over any
+of them, or a damaged PDF, came back as a bare 413 or a 500 "docs parse
+failed". Now the per-file limit is one Server setting in the admin panel
+(Uploads > `DOCS_UPLOAD_MAX_FILE_SIZE_MB`, 25 MB unless changed), the API
+publishes it together with the host's request limit, and the admin panel can
+refuse a file before sending it. `services.backend.client_max_body_size`
+(50M unless changed) stays the ceiling of one whole upload and is now also
+rendered into the API's env as `API_MAX_REQUEST_BODY_SIZE`; keep the per-file
+setting below it. nginx answers a request over that limit with a JSON 413
+(`REQUEST_TOO_LARGE`, with CORS headers) instead of its HTML page. A document
+that cannot be read (damaged, a scan without a text layer, an unsupported
+type) no longer fails the other files of the same upload: they are stored
+and the response is a 422 naming the file and the reason. The parser's own
+ceiling is `DOCS_PARSE_MAX_FILE_SIZE_MB` in its env (50 MB unless set); it
+only matters when the setting is raised above it.
+
+**update.sh: the chat server's config is checked before the chat server is
+touched.** On a host-mode update the ejabberd config the chat server runs on
+(`ejabberd-docker/docker/ejabberd-prod.yml`) used to be overwritten by the
+source sync with the repository default and rendered back afterwards; when
+that render failed, `update.sh` carried on (`|| true`) and recreated the chat
+server on the default, which cannot log in to MySQL (prod, 2026-11-20, 38
+minutes). Now the live file is left out of the sync, the render works on a
+copy of the source's default and renames it over the live file only when the
+result carries the install's MySQL password and XMPP domain, `update.sh`
+checks the live file once more and stops before `docker compose up` when it
+is not the install's, and a failed render stops the update instead of being
+ignored. `.deploy.env` is checked right after it is rewritten (a value with
+line breaks, such as a private key pasted as a YAML block, made it unloadable
+on that day); the writers refuse such values. Every `update.sh` run is also
+written to `deploy/.deploy-state/logs/update-<utc time>.log` (last 30 kept).
+Image-mode installs: `xmpp-from-image.sh` no longer extracts the image's
+config over the rendered one; the image's copy is the render's template.
+
 **nginx HTTP/2 security fixes (CVE-2026-123007, CVE-2026-123633).** Both
 allow remote code execution over HTTP/2, which every TLS host of a host-mode
 install serves. On Ubuntu 24.04 the fix is nginx `1.24.0-2ubuntu7.20` or
@@ -109,16 +172,25 @@ WooCommerce REST API key with Read access. The key is checked against the
 store before it is saved, stored encrypted and never returned. The first
 import starts right away; after that backend-jobs refreshes each feed every
 `refreshHours` (default 24), and products the store no longer publishes are
-marked removed. backend-jobs must run for the scheduled refreshes; "Refresh
+marked removed. Between refreshes backend-jobs applies the store's changes
+every `incrementalMinutes` (default 15, `0` turns it off, per feed in the
+admin panel): it asks the store only for the products saved since its last
+look (`modified_after`, WooCommerce 5.8 or later), so prices and stock,
+variations included, stay current within minutes at a few requests per
+look. Products deleted outright, and edits written around WooCommerce
+(direct database writes by some sync plugins), wait for the next full
+refresh. backend-jobs must run for the scheduled refreshes; "Refresh
 now" (`POST .../product-feeds/:feedId/run`) runs in the API. Nothing to do
-on update. Optional environment variables, not in `deploy.yml`:
+on update; feeds that already exist start the changes runs after their
+next full refresh. Optional environment variables, not in `deploy.yml`:
 `PRODUCT_FEEDS_ENCRYPTION_KEY` on the API and backend-jobs (key for stored
 store keys; default derived from `SECRET_KEY`, so set it before the first
 feed if you want a separate one, and keep it: changing it later makes the
 stored keys unreadable and the feeds fail until their keys are entered
 again), `PRODUCT_FEEDS_CRON` (how often backend-jobs looks for due feeds,
-default every 10 minutes) and `PRODUCT_FEEDS_MAX_PER_TICK` (feeds per look,
-default 5) on backend-jobs. The API and backend-jobs need outbound https to
+default every 5 minutes), `PRODUCT_FEEDS_MAX_PER_TICK` (full refreshes per
+look, default 5) and `PRODUCT_FEEDS_MAX_INCREMENTAL_PER_TICK` (changes runs
+per look, default 20) on backend-jobs. The API and backend-jobs need outbound https to
 the stores. Store addresses that resolve to a private network address are
 refused, and plain http is not allowed; `PRODUCT_FEEDS_ALLOW_PRIVATE=true`
 on the API and backend-jobs lifts both, for stores on your internal network.

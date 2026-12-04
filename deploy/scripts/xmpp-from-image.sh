@@ -56,7 +56,26 @@ trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
 # source-mode install left in the mount directory so the entrypoint never
 # recompiles from stale sources, then copy the image's file set in.
 rm -rf "$dest/custom_modules" && mkdir -p "$dest/custom_modules"
+# docker/<EJABBERD_CONFIG_NAME> under $dest is the rendered config the chat
+# server runs on; the image's copy is the repository default. When update.sh
+# asks for it (EJABBERD_CONFIG_TEMPLATE_OUT), the default is saved there for
+# the render step and the live file is kept; otherwise it is extracted over
+# the live file as before (install.sh renders it right after).
+cfg_name="${EJABBERD_CONFIG_NAME:-}"
+keep_cfg=""
+if [ -n "${EJABBERD_CONFIG_TEMPLATE_OUT:-}" ] && [ -n "$cfg_name" ] && [ -f "$dest/$cfg_name" ]; then
+    keep_cfg="$(mktemp)"
+    cp -p "$dest/$cfg_name" "$keep_cfg"
+fi
 docker cp "$cid:/ethora-dist/." "$dest/" || error "the image has no /ethora-dist; it predates image mode"
+if [ -n "${EJABBERD_CONFIG_TEMPLATE_OUT:-}" ] && [ -n "$cfg_name" ] && [ -f "$dest/$cfg_name" ]; then
+    mkdir -p "$(dirname "$EJABBERD_CONFIG_TEMPLATE_OUT")"
+    cp -f "$dest/$cfg_name" "$EJABBERD_CONFIG_TEMPLATE_OUT"
+    if [ -n "$keep_cfg" ]; then
+        cp -p "$keep_cfg" "$dest/$cfg_name"
+    fi
+fi
+[ -z "$keep_cfg" ] || rm -f "$keep_cfg"
 if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ] && id "$SUDO_USER" >/dev/null 2>&1; then
     chown -R "$SUDO_USER":"$SUDO_USER" "$dest" 2>/dev/null || true
 fi

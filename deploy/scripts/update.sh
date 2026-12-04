@@ -164,6 +164,27 @@ need_cmd docker
 
 mkdir -p "$STATE_DIR"
 
+# Every run is written to deploy/.deploy-state/logs/update-<utc stamp>.log as
+# well as the terminal: the run that took prod's chat server down on
+# 2026-11-20 left no record of what its render step printed. The newer script
+# a run re-execs into (maybe_reexec_updated_script) inherits the open file.
+# Whether the operator is at a terminal is remembered first: after the
+# redirect stdout is a pipe, and the prune prompt further down must still ask.
+if [ -z "${ETHORA_UPDATE_TTY:-}" ]; then
+  ETHORA_UPDATE_TTY=false
+  [ -t 0 ] && [ -t 1 ] && ETHORA_UPDATE_TTY=true
+  export ETHORA_UPDATE_TTY
+fi
+if [ -z "${ETHORA_UPDATE_LOG:-}" ]; then
+  UPDATE_LOG_DIR="$STATE_DIR/logs"
+  mkdir -p "$UPDATE_LOG_DIR"
+  export ETHORA_UPDATE_LOG="$UPDATE_LOG_DIR/update-$(date -u +%Y%m%dT%H%M%SZ).log"
+  # Keep the last 30 runs.
+  (ls -1t "$UPDATE_LOG_DIR"/update-*.log 2>/dev/null || true) | tail -n +31 | xargs -r rm -f --
+  exec > >(tee -a "$ETHORA_UPDATE_LOG") 2>&1
+  echo "[update] Log of this run: $ETHORA_UPDATE_LOG"
+fi
+
 # One install.sh / update.sh at a time (scripts/deploy-lock.sh).
 if [ -f "$SCRIPT_DIR/deploy-lock.sh" ]; then
   # shellcheck disable=SC1091
@@ -173,6 +194,9 @@ fi
 
 if [ -f "$ENV_FILE" ]; then
   # shellcheck disable=SC1090
+  # A file that does not load stops the run here with a clear message (the
+  # same check runs again after setup-env.sh rewrites it).
+  bash "$SCRIPT_DIR/check-deploy-env.sh" "$ENV_FILE" || exit 1
   source "$ENV_FILE" || true
 fi
 
@@ -1190,7 +1214,11 @@ else
     "SDK playground|ethora-sdk-playground|.env.local"
     "MCP server|ethora-mcp-server|.env"
     "uptime service|ethora-uptime|"
-    "ejabberd|ejabberd-docker|docker/sitecert.pem"
+    # docker/<EJABBERD_CONFIG_NAME> is the rendered config the chat server
+    # runs on; the source mirror's copy is the repository default and is
+    # handed to the render step as its template instead (further down), so a
+    # run that stops before the render never leaves the default live.
+    "ejabberd|ejabberd-docker|docker/sitecert.pem,docker/${EJABBERD_CONFIG_NAME}"
   )
   if [ "$ONLY" = "web" ]; then
     web_targets=()
@@ -1231,7 +1259,7 @@ else
       log "ETHORA_UPDATE_PRUNE=true -> pruning the paths above."
     elif [ "${ETHORA_UPDATE_PRUNE:-}" = "false" ]; then
       warn "ETHORA_UPDATE_PRUNE=false -> NOT pruning. Build may fail on leftover source."
-    elif [ -t 0 ] && [ -t 1 ]; then
+    elif [ "${ETHORA_UPDATE_TTY:-false}" = true ]; then
       printf '[update] Delete the %s orphaned path(s) listed above? [y/N] ' "$PRUNE_COUNT" >&2
       read -r _ans </dev/tty 2>/dev/null || _ans=""
       case "$_ans" in
@@ -1273,6 +1301,11 @@ reload_config_from_deploy_yml "$CANONICAL_DEPLOY_CONFIG_FILE"
 
 log "Regenerating .env files from templates..."
 bash "$RUNTIME_DEPLOY_DIR/scripts/setup-env.sh"
+# .deploy.env was just rewritten from deploy.yml. Make sure it still loads the
+# way every script loads it, or stop here, before any service is touched: on
+# 2026-11-20 a value with line breaks left prod's file unloadable, the ejabberd
+# render died on it unnoticed and the chat server came up on the default config.
+bash "$RUNTIME_DEPLOY_DIR/scripts/check-deploy-env.sh" "$ENV_FILE" || exit 1
 
 # CRITICAL: re-source .deploy.env after setup-env.sh runs.
 #
@@ -1305,6 +1338,7 @@ if [ "$ONLY" = "web" ]; then
   log "Web-only update: building the web app and its local packages; nginx, ejabberd, docker and Node services, migrations and checks are left as they are"
   ETHORA_NODE_SERVICES_ONLY=web bash "$RUNTIME_DEPLOY_DIR/scripts/setup-node-services.sh"
   log "Web-only update completed successfully"
+  [ -z "${ETHORA_UPDATE_LOG:-}" ] || log "Log of this run: $ETHORA_UPDATE_LOG"
   exit 0
 fi
 
@@ -1323,8 +1357,36 @@ if [ "${API_DOMAIN:-}" != "localhost" ]; then
 fi
 
 log "Refreshing ejabberd config (domain + sql password)..."
-bash "$RUNTIME_DEPLOY_DIR/scripts/xmpp-from-image.sh" || { echo "[ERROR] ejabberd image mode setup failed" >&2; exit 1; }
-bash "$RUNTIME_DEPLOY_DIR/scripts/setup-ejabberd-config.sh" || true
+EJABBERD_RUNTIME_DIR="${EJABBERD_DIR:-$ROOT_DIR/ejabberd-docker}"
+EJABBERD_LIVE_CONFIG="$EJABBERD_RUNTIME_DIR/docker/${EJABBERD_CONFIG_NAME}"
+# The repository default the live config is rendered from: the source
+# mirror's copy on an rsync update, or the file the image ships (image mode,
+# saved by xmpp-from-image.sh into the state dir). A git-checkout install has
+# no separate source: after the checkout its live file is the default and is
+# rendered in place. setup-ejabberd-config.sh renders a copy of the template,
+# checks it and renames it over the live file in one step.
+EJABBERD_CONFIG_TEMPLATE=""
+if [ -n "${SRC_ROOT:-}" ] && [ -s "$SRC_ROOT/ejabberd-docker/docker/${EJABBERD_CONFIG_NAME}" ]; then
+  EJABBERD_CONFIG_TEMPLATE="$SRC_ROOT/ejabberd-docker/docker/${EJABBERD_CONFIG_NAME}"
+fi
+image_config_template="$STATE_DIR/ejabberd-config.template"
+rm -f "$image_config_template"
+EJABBERD_CONFIG_TEMPLATE_OUT="$image_config_template" bash "$RUNTIME_DEPLOY_DIR/scripts/xmpp-from-image.sh" \
+  || { echo "[ERROR] ejabberd image mode setup failed" >&2; exit 1; }
+if [ -s "$image_config_template" ]; then
+  EJABBERD_CONFIG_TEMPLATE="$image_config_template"
+fi
+if ! EJABBERD_CONFIG_TEMPLATE="$EJABBERD_CONFIG_TEMPLATE" bash "$RUNTIME_DEPLOY_DIR/scripts/setup-ejabberd-config.sh"; then
+  echo "[ERROR] The ejabberd config render failed; the chat server keeps running on its current config. Fix the cause above and run update.sh again." >&2
+  exit 1
+fi
+# Never let docker recreate or restart the chat server on a config that is not
+# this install's (the repository default, a half-rendered file): the
+# 2026-11-20 outage was exactly that, 38 minutes of "Access denied" to MySQL.
+if ! bash "$RUNTIME_DEPLOY_DIR/scripts/check-ejabberd-config.sh" "$EJABBERD_LIVE_CONFIG" "$EJABBERD_CONFIG_TEMPLATE"; then
+  echo "[ERROR] $EJABBERD_LIVE_CONFIG is not the rendered config of this install; stopping before docker touches the chat server." >&2
+  exit 1
+fi
 
 log "Starting/refreshing docker services..."
 if [ -f "$RUNTIME_DEPLOY_DIR/docker-compose.enterprise.yml" ]; then
@@ -1657,6 +1719,31 @@ if [ -f "$RUNTIME_DEPLOY_DIR/docker-compose.moderation.yml" ]; then
   fi
 fi
 
+# Translate service (mod_translate's endpoint): built and (re)started when
+# services.translate.enabled, removed when switched off. A small Node image, so
+# `up --build` on the cached layers is cheap; recreated when its rendered env
+# changed (env_file changes are not noticed by compose on their own).
+if [ -f "$RUNTIME_DEPLOY_DIR/docker-compose.translate.yml" ]; then
+  export TRANSLATE_DIR="${TRANSLATE_DIR:-${BACKEND_DIR:-$ROOT_DIR/ethora-backend}/services/translate}"
+  if [ "${TRANSLATE_ENABLED:-false}" == "true" ]; then
+    log "Starting/refreshing the translate service..."
+    translate_stamp="$STATE_DIR/translate-env.sha256"
+    translate_hash="$(sha256sum "$RUNTIME_DEPLOY_DIR/generated/translate/translate.env" 2>/dev/null | awk '{print $1}')"
+    translate_recreate=()
+    if [ -n "$translate_hash" ] && [ "$(cat "$translate_stamp" 2>/dev/null || echo '')" != "$translate_hash" ]; then
+      translate_recreate=(--force-recreate)
+    fi
+    if compose -f "$RUNTIME_DEPLOY_DIR/docker-compose.translate.yml" up -d --build "${translate_recreate[@]}"; then
+      [ -n "$translate_hash" ] && { echo "$translate_hash" >"$translate_stamp" 2>/dev/null || true; }
+    else
+      log "[WARN] translate service did not start (non-fatal)"
+    fi
+  elif [ -n "$(docker ps -aq --filter "name=^translate$" 2>/dev/null)" ]; then
+    log "The translate service is off in deploy.yml; removing its container..."
+    compose -f "$RUNTIME_DEPLOY_DIR/docker-compose.translate.yml" down || log "[WARN] could not remove the translate service (non-fatal)"
+  fi
+fi
+
 # coturn (STUN/TURN for peer-to-peer calls): up when services.coturn.enabled,
 # recreated when its rendered config changed (a bind-mounted file, which
 # compose does not notice), removed when it was switched off.
@@ -1722,5 +1809,6 @@ if [ "$MIGRATIONS_FAILED" == "true" ]; then
 fi
 
 log "Update completed successfully"
+[ -z "${ETHORA_UPDATE_LOG:-}" ] || log "Log of this run: $ETHORA_UPDATE_LOG"
 
 

@@ -70,6 +70,22 @@ persist_env_var() {
     if [ -z "$key" ]; then
         return 0
     fi
+    # One line per key: a value with line breaks would leave its tail behind
+    # at the next rewrite and the file would stop loading (the same guard as
+    # in refresh-deploy-env.sh). Refuse it.
+    case "$value" in
+        *$'\n'*|*$'\r'*)
+            echo "[ERROR] setup-env: the value of $key has line breaks; not written to .deploy.env" >&2
+            return 0 ;;
+    esac
+    # One line per key: a value with line breaks would leave its tail behind
+    # at the next rewrite and the file would stop loading (the same guard as
+    # in refresh-deploy-env.sh). Refuse it.
+    case "$value" in
+        *$'\n'*|*$'\r'*)
+            echo "[ERROR] setup-env: the value of $key has line breaks; not written to .deploy.env" >&2
+            return 0 ;;
+    esac
     local escaped="${value//\"/\\\"}"
     local tmp
     # Next to the file, so the mv below is an atomic rename (from /tmp it can
@@ -85,6 +101,16 @@ persist_env_var() {
 
     chmod 600 "$tmp" 2>/dev/null || true
     [ -f "$ENV_FILE" ] && chown --reference="$ENV_FILE" "$tmp" 2>/dev/null || true
+    if ! bash -c 'set -e; source "$1" >/dev/null' _ "$tmp" 2>/dev/null; then
+        echo "[ERROR] setup-env: writing $key would leave .deploy.env unloadable; the file is kept as it was" >&2
+        rm -f "$tmp"
+        return 0
+    fi
+    if ! bash -c 'set -e; source "$1" >/dev/null' _ "$tmp" 2>/dev/null; then
+        echo "[ERROR] setup-env: writing $key would leave .deploy.env unloadable; the file is kept as it was" >&2
+        rm -f "$tmp"
+        return 0
+    fi
     mv -f "$tmp" "$ENV_FILE"
     chmod 600 "$ENV_FILE" 2>/dev/null || true
     if [ -n "${SUDO_USER:-}" ] && [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$SUDO_USER" != "root" ] && id "$SUDO_USER" >/dev/null 2>&1; then
@@ -819,6 +845,9 @@ replace_template() {
     replace_literal "{{REFRESH_REUSE_POLICY}}" "${REFRESH_REUSE_POLICY:-log_only}"
     replace_literal "{{XMPP_JWT_TTL}}" "${XMPP_JWT_TTL:-10m}"
     replace_literal "{{XMPP_JWT_WIDGET_TTL}}" "${XMPP_JWT_WIDGET_TTL:-100d}"
+    # nginx's request body limit of the API host, for the API to publish with
+    # the document upload limits (setup-nginx.sh renders the same value).
+    replace_literal "{{API_CLIENT_MAX_BODY_SIZE}}" "${API_CLIENT_MAX_BODY_SIZE:-50M}"
     replace_literal "{{TRANSLATE_LANGUAGES}}" "${TRANSLATE_LANGUAGES:-}"
     replace_literal "{{LIVEKIT_URL}}" "${LIVEKIT_URL:-}"
     replace_literal "{{WIDGET_API_URL}}" "${WIDGET_API_URL:-}"
@@ -1123,6 +1152,8 @@ if command -v yq >/dev/null 2>&1 && [ -f "$CONFIG_FILE" ]; then
     # the widget learns to re-provision a session on SASL failure.
     export XMPP_JWT_TTL="$(yq eval '.features.xmpp_jwt_ttl // "10m"' "$CONFIG_FILE" 2>/dev/null || echo "10m")"
     export XMPP_JWT_WIDGET_TTL="$(yq eval '.features.xmpp_widget_jwt_ttl // "100d"' "$CONFIG_FILE" 2>/dev/null || echo "100d")"
+    # The same value setup-nginx.sh puts into the API host's client_max_body_size.
+    export API_CLIENT_MAX_BODY_SIZE="$(yq eval '.services.backend.client_max_body_size // "50M"' "$CONFIG_FILE" 2>/dev/null || echo "50M")"
     # The install's language list (deploy.yml `translate.languages`): what the
     # separately-installed translation server can translate into. This is the
     # only language list the API serves - it feeds both client pickers and
@@ -1131,6 +1162,12 @@ if command -v yq >/dev/null 2>&1 && [ -f "$CONFIG_FILE" ]; then
     # init-services.sh pushes this into Mongo, where get-config reads it.
     export TRANSLATE_LANGUAGES="$(yq eval '.translate.languages // ""' "$CONFIG_FILE" 2>/dev/null || echo "")"
     [ "${TRANSLATE_LANGUAGES}" = "null" ] && TRANSLATE_LANGUAGES=""
+    export TRANSLATE_ENABLED="$(yq eval '.services.translate.enabled // "false"' "$CONFIG_FILE" 2>/dev/null || echo "false")"
+    export TRANSLATE_PORT="$(yq eval '.services.translate.port // 8040' "$CONFIG_FILE" 2>/dev/null || echo "8040")"
+    export TRANSLATE_API_KEY="$(yq eval '.services.translate.api_key // ""' "$CONFIG_FILE" 2>/dev/null || echo "")"
+    export TRANSLATE_BASE_URL="$(yq eval '.services.translate.base_url // ""' "$CONFIG_FILE" 2>/dev/null || echo "")"
+    export TRANSLATE_MODEL="$(yq eval '.services.translate.model // "gpt-4o-mini"' "$CONFIG_FILE" 2>/dev/null || echo "gpt-4o-mini")"
+    export TRANSLATE_STRICT_JSON="$(yq eval '.services.translate.strict_json // "true"' "$CONFIG_FILE" 2>/dev/null || echo "true")"
     export MODERATION_ENABLED="$(yq eval '.services.moderation.enabled // "false"' "$CONFIG_FILE" 2>/dev/null || echo "false")"
     export MODERATION_PORT="$(yq eval '.services.moderation.port // 8030' "$CONFIG_FILE" 2>/dev/null || echo "8030")"
     export MODERATION_TEXT_MODEL="$(yq eval '.services.moderation.text_model // "original"' "$CONFIG_FILE" 2>/dev/null || echo "original")"
@@ -1334,6 +1371,40 @@ if [ "${MODERATION_ENABLED:-false}" == "true" ]; then
     umask "$umask_prev"
 else
     export MODERATION_URL=""
+fi
+
+# Translate service (services.translate): the HTTP endpoint mod_translate
+# calls. Its model settings fall back to the install's ai block, its language
+# list is translate.languages (the service reduces en-CA to en itself; empty
+# keeps the service default). The URL ejabberd and the API use is derived by
+# refresh-deploy-env.sh.
+for _tr_var in TRANSLATE_API_KEY TRANSLATE_BASE_URL TRANSLATE_MODEL TRANSLATE_STRICT_JSON; do
+    [ "${!_tr_var:-}" = "null" ] && export "$_tr_var="
+done
+if [ -z "${TRANSLATE_PORT:-}" ] || [ "${TRANSLATE_PORT:-}" == "null" ]; then export TRANSLATE_PORT="8040"; fi
+persist_env_var "TRANSLATE_ENABLED" "${TRANSLATE_ENABLED:-false}"
+persist_env_var "TRANSLATE_PORT" "${TRANSLATE_PORT:-8040}"
+if [ "${TRANSLATE_ENABLED:-false}" == "true" ]; then
+    _tr_key="${TRANSLATE_API_KEY:-${AI_API_KEY:-}}"
+    _tr_base="${TRANSLATE_BASE_URL:-${AI_API_URL:-}}"
+    if [ -z "$_tr_key" ]; then
+        # The OpenAI client refuses an empty key; a self-hosted endpoint that
+        # checks none takes any value.
+        warn "services.translate: no api_key and no ai.ai_api_key; the translate service will only work with an endpoint that checks no key"
+        _tr_key="none"
+    fi
+    mkdir -p "$DEPLOY_DIR/generated/translate" 2>/dev/null || true
+    umask_prev="$(umask)"; umask 077
+    {
+        printf 'PORT=3000\n'
+        printf 'OPENAI_API_KEY=%s\n' "$_tr_key"
+        [ -n "$_tr_base" ] && printf 'OPENAI_BASE_URL=%s\n' "$_tr_base"
+        printf 'OPENAI_MODEL=%s\n' "${TRANSLATE_MODEL:-gpt-4o-mini}"
+        printf 'OPENAI_STRICT_JSON=%s\n' "${TRANSLATE_STRICT_JSON:-true}"
+        [ -n "${TRANSLATE_LANGUAGES:-}" ] && printf 'LANGUAGES=%s\n' "$TRANSLATE_LANGUAGES"
+    } >"$DEPLOY_DIR/generated/translate/translate.env"
+    umask "$umask_prev"
+    unset _tr_key _tr_base
 fi
 
 if [ -z "${DOCS_PARSE_SECRET:-}" ] || [ "${DOCS_PARSE_SECRET:-}" == "null" ]; then

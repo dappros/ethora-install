@@ -122,7 +122,8 @@ plus a copy of `deploy/config/deploy.yml`, `deploy/.deploy.env` and
 ## Getting help
 
 Send the output of `deploy/scripts/health-check.sh`, the update or install
-log (`update.sh` prints it to the terminal; redirect it to a file for long
-runs), and `pm2 logs backend --lines 500 --nostream` for the failing
-service. Never send `deploy.yml` or `.deploy.env` as-is; they contain
-every secret of the install.
+log (every `update.sh` run is written to
+`deploy/.deploy-state/logs/update-<utc time>.log`; the path is printed first;
+the last 30 runs are kept), and `pm2 logs backend --lines 500 --nostream` for
+the failing service. Never send `deploy.yml` or `.deploy.env` as-is; they
+contain every secret of the install.

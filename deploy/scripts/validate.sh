@@ -189,6 +189,11 @@ else
     log "  Translation server:${TRANSLATE_LANGUAGES_LIST}"
 fi
 
+TRANSLATE_SERVICE_ENABLED=$(yq eval '.services.translate.enabled // false' "$CONFIG_FILE" 2>/dev/null || echo "false")
+if [ "$TRANSLATE_SERVICE_ENABLED" = "true" ] && [ -z "${TRANSLATE_LANGUAGES_LIST// /}" ]; then
+    warn "services.translate is enabled but translate.languages is empty: the service translates into its default set (en,es,pt,fr,zh) while clients, told translateLanguages: [], hide the chat language picker. List the languages in translate.languages."
+fi
+
 # Check DNS resolution (skip for localhost)
 if [ "$API_DOMAIN" != "localhost" ]; then
     log "Checking DNS resolution..."

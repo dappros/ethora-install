@@ -23,8 +23,13 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-XSS-Protection "1; mode=block" always;
 
-    # Request body limit for API uploads such as avatars and attachments.
+    # Request body limit for API uploads such as avatars, attachments and
+    # knowledge documents (deploy.yml services.backend.client_max_body_size).
     client_max_body_size {{API_CLIENT_MAX_BODY_SIZE}};
+    # Over it: a JSON 413 with CORS headers, so the admin panel and the SDKs
+    # can show the reason. nginx's own 413 page carries no CORS headers, and a
+    # browser then reports nothing but a network error.
+    error_page 413 = @request_too_large;
 
     # Proxy settings
     # Push service reverse proxy (used by ejabberd mod_offline_post common_post_url)
@@ -73,6 +78,16 @@ server {
         default_type application/json;
         add_header Retry-After 15 always;
         return 503 '{"error":"The server is restarting or updating; retry in a few seconds","code":"SERVER_UNAVAILABLE"}';
+    }
+
+    # The request body was over client_max_body_size. The origin is echoed so
+    # the browser lets the page read the body (the API's own CORS reply never
+    # ran); the response carries no data, so echoing any origin is harmless.
+    location @request_too_large {
+        default_type application/json;
+        add_header Access-Control-Allow-Origin $http_origin always;
+        add_header Vary Origin always;
+        return 413 '{"error":"The upload is larger than this server accepts in one request ({{API_CLIENT_MAX_BODY_SIZE}}); upload fewer or smaller files","code":"REQUEST_TOO_LARGE"}';
     }
 }
 
