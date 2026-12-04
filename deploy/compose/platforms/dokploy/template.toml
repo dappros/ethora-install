@@ -2750,8 +2750,13 @@ ETHORA_MCP_ENABLE_DANGEROUS_TOOLS={{MCP_ENABLE_DANGEROUS_TOOLS}}
 # /mcp/oauth entry point and /.well-known/oauth-protected-resource for Claude.ai
 # and ChatGPT connector listings. Blank = OAuth entry point off.
 ETHORA_MCP_AUTH_ISSUER={{OAUTH_ISSUER}}
-# 4 hours: hosted assistants reconnect per conversation and session state is small.
+# 4 hours: hosted assistants reconnect per conversation.
 ETHORA_MCP_SESSION_TTL_MS=14400000
+# Open sessions kept at once. Each holds its own MCP server with the whole tool
+# catalogue (about 2.5 MB) and most clients never close theirs; past the cap the
+# least recently used one is closed and its client re-initializes. 64 keeps the
+# process at about 350 MB.
+ETHORA_MCP_MAX_SESSIONS=64
 
 # Hosted AI chat widget base URL (script is <base>/assistant.js) and the public
 # API base browsers can reach; both feed the ethora-widget-embed-snippet tool.
