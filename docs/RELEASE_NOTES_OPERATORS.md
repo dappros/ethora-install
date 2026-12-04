@@ -14,6 +14,16 @@ default is not what you want.
 
 ## 2610 (development line, September 2026)
 
+**Moderation loads its whole-image classifiers on demand
+(`services.moderation.lazy_image_models`).** Falconsai and AdamCodd used to
+load at startup and stay in memory. They now load on the first image and
+unload after 10 minutes without one, which frees about 180 MB while no images
+arrive (idle service about 320 MB instead of 500 MB). The first image after a
+quiet spell takes about 0.1 s longer per model. NudeNet and the text model
+stay loaded. To keep the old behaviour set `lazy_image_models: ""`; to make
+only one lazy, name it (`"adamcodd"`). Applied on the next install or update,
+which restarts the moderation container.
+
 **pm2 logs are rotated.** Host installs never rotated `~/.pm2/logs`; prod
 reached a 1.08 GB API log, a 0.74 GB ai-service log and a stale 7.5 GB
 error log (2026-11-21). `setup-node-services.sh` now writes

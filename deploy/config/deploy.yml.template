@@ -238,6 +238,11 @@ services:
     enabled: false
     port: 8030
     text_model: original     # original (English) or multilingual
+    # Whole-image classifiers that load on the first image and unload after 10
+    # idle minutes instead of staying loaded (about 180 MB less while no images
+    # arrive; the first image after a quiet spell takes ~0.1 s longer per model).
+    # "" = load both at startup.
+    lazy_image_models: "falconsai,adamcodd"
   # Translate service: the HTTP endpoint ejabberd's mod_translate calls to
   # translate room messages, run as the "translate" container (built from
   # ethora-backend/services/translate, ~100 MB RAM). Translations come from an

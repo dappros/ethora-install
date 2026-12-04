@@ -1171,6 +1171,7 @@ if command -v yq >/dev/null 2>&1 && [ -f "$CONFIG_FILE" ]; then
     export MODERATION_ENABLED="$(yq eval '.services.moderation.enabled // "false"' "$CONFIG_FILE" 2>/dev/null || echo "false")"
     export MODERATION_PORT="$(yq eval '.services.moderation.port // 8030' "$CONFIG_FILE" 2>/dev/null || echo "8030")"
     export MODERATION_TEXT_MODEL="$(yq eval '.services.moderation.text_model // "original"' "$CONFIG_FILE" 2>/dev/null || echo "original")"
+    export MODERATION_LAZY_IMAGE_MODELS="$(yq eval '.services.moderation.lazy_image_models // "falconsai,adamcodd"' "$CONFIG_FILE" 2>/dev/null || echo "falconsai,adamcodd")"
     export AI_SERVICE_ENABLED="$(yq eval '.services.ai_service.enabled // "false"' "$CONFIG_FILE" 2>/dev/null || echo "false")"
     export AI_SERVICE_PORT="$(yq eval '.services.ai_service.port // 8013' "$CONFIG_FILE" 2>/dev/null || echo "8013")"
     export DOCS_PARSE_ENABLED="$(yq eval '.services.docs_parse_service.enabled // "false"' "$CONFIG_FILE" 2>/dev/null || echo "false")"
@@ -1366,7 +1367,11 @@ if [ "${MODERATION_ENABLED:-false}" == "true" ]; then
     export MODERATION_URL="http://127.0.0.1:${MODERATION_PORT}"
     mkdir -p "$DEPLOY_DIR/generated/moderation" 2>/dev/null || true
     umask_prev="$(umask)"; umask 077
-    printf 'MODERATION_SECRET=%s\nPORT=8030\nMODERATION_TEXT_MODEL=%s\n' "$MODERATION_SECRET" "${MODERATION_TEXT_MODEL:-original}" \
+    # Whole-image classifiers load on the first image and unload after 10 idle
+    # minutes (about 180 MB while no images arrive); "" in deploy.yml keeps
+    # them loaded from startup.
+    printf 'MODERATION_SECRET=%s\nPORT=8030\nMODERATION_TEXT_MODEL=%s\nMODERATION_LAZY_IMAGE_MODELS=%s\n' \
+        "$MODERATION_SECRET" "${MODERATION_TEXT_MODEL:-original}" "${MODERATION_LAZY_IMAGE_MODELS-falconsai,adamcodd}" \
         >"$DEPLOY_DIR/generated/moderation/moderation.env"
     umask "$umask_prev"
 else
