@@ -575,7 +575,7 @@ if [ -z "$translate_url" ]; then
 fi
 # Optional mod_translate timeout in milliseconds; empty keeps the module default.
 translate_timeout_ms="$(read_config '.services.ejabberd.translate_timeout_ms // ""')"
-# Optional mod_translate mode (sync|async); empty keeps what the config has.
+# Optional mod_translate mode (sync|async|on_demand); empty keeps what the config has.
 translate_mode="$(read_config '.services.ejabberd.translate_mode // ""')"
 # Optional WiredTiger cache cap (databases.mongo.cache_gb, see deploy.yml.template):
 # a number of GB from 0.25 up, decimals allowed; anything else is ignored with a

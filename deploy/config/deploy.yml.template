@@ -255,6 +255,9 @@ services:
     base_url: ""             # OpenAI-compatible base URL incl. /v1; empty = ai.ai_api_url
     model: gpt-4o-mini
     strict_json: true        # false if a self-hosted endpoint rejects strict json_schema
+    # Longest message text translated, in characters; a longer message is
+    # delivered untranslated. Empty = the service default (2000); 0 = no cap.
+    max_text_length: ""
   uptime:
     enabled: true
     port: 8099
@@ -372,12 +375,19 @@ services:
     # default (8000). Raise it per install when the translation service is slow;
     # the sender's next messages wait behind it.
     translate_timeout_ms: ""
-    # Optional: mod_translate mode, sync or async. Empty keeps what the ejabberd
-    # config has (the module default is sync: a room message is delivered once
-    # its translation is ready). async delivers it at once and adds the
-    # translation when it is ready; readers need the web and RN SDK versions
-    # that apply <translation-update/>, and the ejabberd image must know the
-    # option (ejabberd-docker with the async mode). Set sync to switch back.
+    # Optional: mod_translate mode, sync, async or on_demand. Empty keeps what
+    # the ejabberd config has (the module default is sync: a room message is
+    # delivered once its translation is ready). sync and async translate every
+    # message into every language of the translation service; async delivers
+    # it at once and adds the translation when it is ready, for the web and RN
+    # SDK versions that apply <translation-update/>.
+    # on_demand translates nothing until a reader asks: a message is translated
+    # into a reader's language when a client with that language opens it, once,
+    # and kept in the archive. It costs a fraction of the others, but only
+    # clients that ask (web SDK with on-demand translation) show translations:
+    # older web, RN and widget builds show the original text. The ejabberd
+    # image must know the mode (ejabberd-docker with on_demand). Set sync to
+    # switch back.
     translate_mode: ""
 
 # Feature Flags (for future modularity)

@@ -14,6 +14,27 @@ default is not what you want.
 
 ## 2610 (development line, September 2026)
 
+**Messages can be translated only when someone reads them
+(`services.ejabberd.translate_mode: on_demand`).** In sync and async modes
+`mod_translate` translates every room message into every language of the
+translation service, whether anyone reads it in that language or not. In
+`on_demand` mode a message is delivered untranslated; when a client whose
+reader's language differs from the message's opens it, the client asks the
+room for that one language, the translation service translates into it alone,
+and the result is stored with the message in the archive, so the next reader
+in that language gets it without a new translation. The cost follows what is
+read in another language instead of everything sent. Only clients that ask
+show translations: the web chat component from this release does; older web
+builds, the React Native SDK and the AI widget show the original text in this
+mode, so switch an install only when its readers use updated clients. Pushes
+carry the original text, as in async mode. The mode needs the matching
+ejabberd image and translate service (`target=`); `setup-ejabberd-config.sh`
+leaves the config alone when the ejabberd source lacks the mode.
+
+The translate service also refuses a text longer than
+`services.translate.max_text_length` characters (default 2000, `0` = no cap)
+and the message is delivered untranslated, in every mode.
+
 **Moderation loads its whole-image classifiers on demand
 (`services.moderation.lazy_image_models`).** Falconsai and AdamCodd used to
 load at startup and stay in memory. They now load on the first image and

@@ -1168,6 +1168,7 @@ if command -v yq >/dev/null 2>&1 && [ -f "$CONFIG_FILE" ]; then
     export TRANSLATE_BASE_URL="$(yq eval '.services.translate.base_url // ""' "$CONFIG_FILE" 2>/dev/null || echo "")"
     export TRANSLATE_MODEL="$(yq eval '.services.translate.model // "gpt-4o-mini"' "$CONFIG_FILE" 2>/dev/null || echo "gpt-4o-mini")"
     export TRANSLATE_STRICT_JSON="$(yq eval '.services.translate.strict_json // "true"' "$CONFIG_FILE" 2>/dev/null || echo "true")"
+    export TRANSLATE_MAX_TEXT_LENGTH="$(yq eval '.services.translate.max_text_length // ""' "$CONFIG_FILE" 2>/dev/null || echo "")"
     export MODERATION_ENABLED="$(yq eval '.services.moderation.enabled // "false"' "$CONFIG_FILE" 2>/dev/null || echo "false")"
     export MODERATION_PORT="$(yq eval '.services.moderation.port // 8030' "$CONFIG_FILE" 2>/dev/null || echo "8030")"
     export MODERATION_TEXT_MODEL="$(yq eval '.services.moderation.text_model // "original"' "$CONFIG_FILE" 2>/dev/null || echo "original")"
@@ -1383,7 +1384,7 @@ fi
 # list is translate.languages (the service reduces en-CA to en itself; empty
 # keeps the service default). The URL ejabberd and the API use is derived by
 # refresh-deploy-env.sh.
-for _tr_var in TRANSLATE_API_KEY TRANSLATE_BASE_URL TRANSLATE_MODEL TRANSLATE_STRICT_JSON; do
+for _tr_var in TRANSLATE_API_KEY TRANSLATE_BASE_URL TRANSLATE_MODEL TRANSLATE_STRICT_JSON TRANSLATE_MAX_TEXT_LENGTH; do
     [ "${!_tr_var:-}" = "null" ] && export "$_tr_var="
 done
 if [ -z "${TRANSLATE_PORT:-}" ] || [ "${TRANSLATE_PORT:-}" == "null" ]; then export TRANSLATE_PORT="8040"; fi
@@ -1407,6 +1408,7 @@ if [ "${TRANSLATE_ENABLED:-false}" == "true" ]; then
         printf 'OPENAI_MODEL=%s\n' "${TRANSLATE_MODEL:-gpt-4o-mini}"
         printf 'OPENAI_STRICT_JSON=%s\n' "${TRANSLATE_STRICT_JSON:-true}"
         [ -n "${TRANSLATE_LANGUAGES:-}" ] && printf 'LANGUAGES=%s\n' "$TRANSLATE_LANGUAGES"
+        [ -n "${TRANSLATE_MAX_TEXT_LENGTH:-}" ] && printf 'MAX_TEXT_LENGTH=%s\n' "$TRANSLATE_MAX_TEXT_LENGTH"
     } >"$DEPLOY_DIR/generated/translate/translate.env"
     umask "$umask_prev"
     unset _tr_key _tr_base

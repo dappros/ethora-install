@@ -1397,14 +1397,14 @@ x-file-render-config: &file-render-config
           }' "$cfg" > "$cfg.tmp" && cat "$cfg.tmp" > "$cfg" && rm -f "$cfg.tmp"
       fi
     fi
-    # translate_mode (only when set): sync or async. Added after the active
-    # translate_url when the config has no such line, replaced when present. The
-    # xmpp image must know the option (ejabberd-docker with the async mode), or
-    # ejabberd refuses to start.
+    # translate_mode (only when set): sync, async or on_demand. Added after the
+    # active translate_url when the config has no such line, replaced when present.
+    # The xmpp image must know the mode (ejabberd-docker with the async mode, with
+    # on_demand for that one), or ejabberd refuses to start.
     if [ -n "${TRANSLATE_MODE:-}" ]; then
       case "$TRANSLATE_MODE" in
-        sync|async) ;;
-        *) die "TRANSLATE_MODE must be sync or async (got '$TRANSLATE_MODE')" ;;
+        sync|async|on_demand) ;;
+        *) die "TRANSLATE_MODE must be sync, async or on_demand (got '$TRANSLATE_MODE')" ;;
       esac
       if grep -qE '^[[:space:]]*translate_mode:' "$cfg"; then
         sed -i "s|^\([[:space:]]*\)translate_mode:.*|\1translate_mode: $TRANSLATE_MODE|" "$cfg"

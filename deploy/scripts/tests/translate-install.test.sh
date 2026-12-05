@@ -68,6 +68,34 @@ printf 'hosts:\n  - localhost\n' > "$T/nomods.yml"
 out="$(TRANSLATE_URL="$URL" bash -c 'source "$1"; update_translate_url "$2"' _ "$T/fns.sh" "$T/nomods.yml" 2>&1)"
 echo "$out" | grep -q "No modules: section" && ok "no modules: section: warns, adds nothing" || fail "no modules section" "$out"
 
+echo "# setup-ejabberd-config.sh: update_translate_mode"
+{
+  sed -n '/^log()/,/^}/p;/^warn()/,/^}/p' "$S/setup-ejabberd-config.sh"
+  sed -n '/^if sed --version/,/^fi$/p' "$S/setup-ejabberd-config.sh"
+  sed -n '/^update_translate_mode()/,/^}/p' "$S/setup-ejabberd-config.sh"
+} | tr -d '\r' > "$T/modefns.sh"
+mode_run() { EJABBERD_DIR="$3" TRANSLATE_MODE="$1" bash -c 'source "$1"; update_translate_mode "$2"' _ "$T/modefns.sh" "$2" 2>&1; }
+printf 'modules:\n  mod_translate:\n    translate_url: "%s"\n' "$URL" > "$T/mode.yml"
+mkdir -p "$T/ej-new/docker/custom_modules/mod_translate/src" "$T/ej-old/docker/custom_modules/mod_translate/src"
+printf -- '-module(mod_translate).\n%% translate_mode: sync, async, on_demand\n' > "$T/ej-new/docker/custom_modules/mod_translate/src/mod_translate.erl"
+printf -- '-module(mod_translate).\n%% translate_mode: sync, async\n' > "$T/ej-old/docker/custom_modules/mod_translate/src/mod_translate.erl"
+mode_run on_demand "$T/mode.yml" "$T/ej-new" >/dev/null
+[ "$(yget "$T/mode.yml" translate_mode)" = on_demand ] && ok "on_demand written when the module has it" || fail "on_demand" "$(cat "$T/mode.yml")"
+mode_run async "$T/mode.yml" "$T/ej-old" >/dev/null
+[ "$(yget "$T/mode.yml" translate_mode)" = async ] && ok "async still written for a module without on_demand" || fail "async" "$(cat "$T/mode.yml")"
+out="$(mode_run on_demand "$T/mode.yml" "$T/ej-old")"
+[ "$(yget "$T/mode.yml" translate_mode)" = async ] && echo "$out" | grep -q "no on_demand mode" && ok "on_demand refused for a module without it (config left as it is)" || fail "on_demand on old module" "$out"
+out="$(mode_run lazy "$T/mode.yml" "$T/ej-new")"
+[ "$(yget "$T/mode.yml" translate_mode)" = async ] && echo "$out" | grep -q "must be sync, async or on_demand" && ok "unknown mode refused" || fail "unknown mode" "$out"
+[ -f "$EJ/custom_modules/mod_translate/src/mod_translate.erl" ] && {
+  grep -q "on_demand" "$EJ/custom_modules/mod_translate/src/mod_translate.erl" && ok "the ejabberd-docker checkout has on_demand" || ok "the ejabberd-docker checkout predates on_demand (pointer not bumped yet)"
+}
+
+echo "# setup-env.sh: services.translate.max_text_length"
+grep -q "export TRANSLATE_MAX_TEXT_LENGTH=\"\$(yq eval '.services.translate.max_text_length" "$S/setup-env.sh" && ok "max_text_length read from deploy.yml" || fail "max_text_length read"
+grep -q "printf 'MAX_TEXT_LENGTH=%s" "$S/setup-env.sh" && ok "MAX_TEXT_LENGTH written to translate.env when set" || fail "MAX_TEXT_LENGTH write"
+grep -qE '^    max_text_length: ""' "$C/deploy.yml.template" && ok "deploy.yml.template documents max_text_length" || fail "template max_text_length"
+
 echo "# install.sh: the service flags come from deploy.yml"
 pc="$(sed -n '/^parse_config()/,/^}/p' "$S/install.sh")"
 for k in translate moderation; do

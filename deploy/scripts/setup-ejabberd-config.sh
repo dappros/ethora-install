@@ -360,9 +360,9 @@ update_translate_mode() {
         return 0
     fi
     case "$TRANSLATE_MODE" in
-        sync|async) ;;
+        sync|async|on_demand) ;;
         *)
-            warn "TRANSLATE_MODE must be sync or async (got '${TRANSLATE_MODE}'); leaving the config as it is"
+            warn "TRANSLATE_MODE must be sync, async or on_demand (got '${TRANSLATE_MODE}'); leaving the config as it is"
             return 0 ;;
     esac
     # An ejabberd that does not know the option refuses to start, so the line
@@ -371,6 +371,10 @@ update_translate_mode() {
     local src="$EJABBERD_DIR/docker/custom_modules/mod_translate/src/mod_translate.erl"
     if [ -f "$src" ] && ! grep -q "translate_mode" "$src"; then
         warn "mod_translate in $EJABBERD_DIR has no translate_mode option; leaving the config as it is"
+        return 0
+    fi
+    if [ -f "$src" ] && [ "$TRANSLATE_MODE" = "on_demand" ] && ! grep -q "on_demand" "$src"; then
+        warn "mod_translate in $EJABBERD_DIR has no on_demand mode; leaving the config as it is"
         return 0
     fi
     if grep -qE '^[[:space:]]*translate_mode:' "$cfg"; then
