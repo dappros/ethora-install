@@ -223,9 +223,19 @@ services:
     <<: *logging
 
   # ------------------------------------------------------------------- api --
+  # Heap and memory caps per Node service, the same numbers as the host
+  # installer's pm2 start lines (setup-node-services.sh, node_caps; agreed in
+  # DPP-881): V8 stops the heap at NODE_OPTIONS --max-old-space-size, the
+  # restart policy brings the container back once it reaches mem_limit, so
+  # one process can no longer grow until the host swaps. api-entrypoint.sh
+  # loads backend.env without overriding what the environment already has,
+  # so NODE_OPTIONS set here wins.
   api:
     <<: *api
     command: ["api"]
+    environment:
+      NODE_OPTIONS: --max-old-space-size=768
+    mem_limit: 1024m
     depends_on:
       config:
         condition: service_completed_successfully
@@ -250,6 +260,9 @@ services:
   jobs:
     <<: *api
     command: ["jobs"]
+    environment:
+      NODE_OPTIONS: --max-old-space-size=384
+    mem_limit: 512m
     depends_on:
       api:
         condition: service_healthy
@@ -349,6 +362,9 @@ services:
     profiles: ["ai"]
     entrypoint: ["tini", "--", "sh", "/ethora/config/scripts/ai-start.sh"]
     command: ["ai-service"]
+    environment:
+      NODE_OPTIONS: --max-old-space-size=384
+    mem_limit: 512m
     volumes:
       - config:/ethora/config:ro
     depends_on:
@@ -374,6 +390,9 @@ services:
     profiles: ["ai"]
     entrypoint: ["tini", "--", "sh", "/ethora/config/scripts/ai-start.sh"]
     command: ["docs-parse"]
+    environment:
+      NODE_OPTIONS: --max-old-space-size=384
+    mem_limit: 512m
     volumes:
       - config:/ethora/config:ro
     depends_on:
@@ -429,6 +448,9 @@ services:
     profiles: ["push"]
     entrypoint: ["tini", "--", "sh", "/ethora/config/scripts/module-start.sh"]
     command: ["push", "server"]
+    environment:
+      NODE_OPTIONS: --max-old-space-size=192
+    mem_limit: 256m
     volumes:
       - config:/ethora/config:ro
       - push-uploads:/app/push/uploads
@@ -453,6 +475,9 @@ services:
     profiles: ["push"]
     entrypoint: ["tini", "--", "sh", "/ethora/config/scripts/module-start.sh"]
     command: ["push", "worker"]
+    environment:
+      NODE_OPTIONS: --max-old-space-size=192
+    mem_limit: 256m
     volumes:
       - config:/ethora/config:ro
       - push-uploads:/app/push/uploads
@@ -498,6 +523,11 @@ services:
     profiles: ["mcp"]
     entrypoint: ["sh", "/ethora/config/scripts/module-start.sh"]
     command: ["mcp"]
+    # 384 MB holds only with ETHORA_MCP_MAX_SESSIONS (default 64, in mcp.env):
+    # without a session cap the server grows without bound.
+    environment:
+      NODE_OPTIONS: --max-old-space-size=384
+    mem_limit: 512m
     volumes:
       - config:/ethora/config:ro
     depends_on:

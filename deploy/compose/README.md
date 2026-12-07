@@ -161,6 +161,15 @@ Only Caddy publishes ports, plus the `calls` module's media ports when that
 module is on (see Enterprise modules). Native XMPP clients on port 5222 are
 not exposed; web, mobile and SDK clients use `wss://xmpp.<root>/ws`.
 
+Every Node service runs with a V8 heap ceiling (`NODE_OPTIONS`
+`--max-old-space-size`) and a container memory limit (`mem_limit`), the
+numbers the host installer uses: `api` 768/1024 MB, `jobs` 384/512,
+`ai-service` 384/512, `mcp` 384/512, `docs-parse` 384/512, `push` and
+`push-worker` 192/256 each. A healthy service stays below them; a leak or a burst
+in one process ends in a restart of that container (`docker compose
+ps` shows it, `docker inspect <container>` the OOM flag) instead of the whole
+host swapping. To change one, edit the two values in `docker-compose.yml`.
+
 ## Update
 
 From the admin panel: **Server settings > System > Status** shows "Update

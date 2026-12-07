@@ -801,6 +801,38 @@ If the backend build contains a compiled jobs entrypoint (`dist/src/jobs.js`), t
 
 If `backend-jobs` is not running, scheduled tasks will not run.
 
+### Memory caps on the Node services
+
+Every Node service the installer starts with pm2 runs with a V8 heap ceiling
+and a pm2 restart limit (`--max-old-space-size` / `--max-memory-restart`),
+printed by `node_caps` in `scripts/setup-node-services.sh`:
+
+| Service | Heap | Restart past |
+|---|---|---|
+| `backend` | 768 MB | 1024 MB |
+| `backend-jobs` | 384 MB | 512 MB |
+| `backend-bc-worker` | 256 MB | 384 MB |
+| `ai-service` | 384 MB | 512 MB |
+| `mcp` | 384 MB | 512 MB |
+| `push`, `push-worker` | 192 MB each | 256 MB each |
+| `docs-parse` | 384 MB | 512 MB |
+
+The restart limits sit above the highest value each service reached in a
+week of measurements on QA and production, so a healthy service does not
+reach them; a leak or a burst in one process ends in a restart of that process (`pm2 list` shows the restart
+count, `~/.pm2/pm2.log` names the limit) instead of the whole host swapping.
+Image mode (`docker-compose.api.yml`) and the compose bundle set the same
+numbers as `NODE_OPTIONS` and `mem_limit`.
+
+To change one on a host install, add `export ETHORA_<SERVICE>_HEAP_MB=...`
+and `export ETHORA_<SERVICE>_RESTART_MB=...` to `deploy/.deploy.env` (the
+service name in upper case with `_` for `-`, for example
+`ETHORA_BACKEND_JOBS_HEAP_MB=512`) and run `update.sh`; updates replace only
+the lines they write themselves and keep the rest. `docs-parse` starts from
+its own `ecosystem.config.js`, which reads the same two variables. The `mcp`
+number assumes the session cap `ETHORA_MCP_MAX_SESSIONS` (64, set by the env
+template).
+
 ## Repo integration model (how bumps work)
 
 This matters for day-to-day development and deployments:

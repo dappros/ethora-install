@@ -133,6 +133,36 @@ run_as_deploy_user() {
     fi
 }
 
+# Heap and restart caps per Node service (DPP-880 change 5; the numbers were
+# checked in DPP-881 against a week of RSS on QA and prod). V8 stops the heap
+# at --max-old-space-size and pm2 restarts the process once its RSS passes
+# --max-memory-restart, so a leak or a burst in one process can no longer
+# grow until the host swaps (prod, 2026-11-30). Prints the two pm2 flags for
+# a service, nothing for one not in the table. Per-install override in
+# .deploy.env: ETHORA_<NAME>_HEAP_MB and ETHORA_<NAME>_RESTART_MB, the name
+# in upper case with "-" as "_" (ETHORA_BACKEND_JOBS_HEAP_MB=512).
+# The same numbers sit in docker-compose.api.yml (image mode) and in the
+# compose bundle; change them together.
+node_caps() {
+    local name="$1" heap restart key h r
+    case "$name" in
+        backend)           heap=768; restart=1024 ;;
+        backend-jobs)      heap=384; restart=512 ;;
+        backend-bc-worker) heap=256; restart=384 ;;
+        push|push-worker)  heap=192; restart=256 ;;
+        ai-service)        heap=384; restart=512 ;;
+        mcp)               heap=384; restart=512 ;;
+        docs-parse)        heap=384; restart=512 ;;
+        *) return 0 ;;
+    esac
+    key="$(printf '%s' "$name" | tr '[:lower:]-' '[:upper:]_')"
+    h="$(eval "printf '%s' \"\${ETHORA_${key}_HEAP_MB:-}\"")"
+    r="$(eval "printf '%s' \"\${ETHORA_${key}_RESTART_MB:-}\"")"
+    case "$h" in ''|*[!0-9]*) ;; *) heap="$h" ;; esac
+    case "$r" in ''|*[!0-9]*) ;; *) restart="$r" ;; esac
+    printf -- '--max-memory-restart %sM --node-args=--max-old-space-size=%s' "$restart" "$heap"
+}
+
 # When AI features are disabled in deploy.yml, drop the @ethora/ai-chat-widget
 # dependency from the frontend's package.json + lockfile before npm install.
 # Without this, npm would still fetch the GitHub-pinned ref declared in
@@ -1202,7 +1232,7 @@ fi
 if [ -n "$JOBS_ENTRY" ]; then
     log "Starting backend jobs with PM2..."
     run_as_deploy_user "pm2 delete backend-jobs 2>/dev/null || true"
-    run_as_deploy_user "cd \"$PM2_BACKEND_CWD\" && pm2 start $JOBS_ENTRY --name backend-jobs --time --update-env" || warn "Failed to start backend-jobs (cron will not run)"
+    run_as_deploy_user "cd \"$PM2_BACKEND_CWD\" && pm2 start $JOBS_ENTRY --name backend-jobs $(node_caps backend-jobs) --time --update-env" || warn "Failed to start backend-jobs (cron will not run)"
 fi
 
 # Bull queue worker (add-app-chat, walletPreCreating, web3request). Without this
@@ -1218,10 +1248,10 @@ fi
 if [ -n "$BC_WORKER_ENTRY" ]; then
     log "Starting backend bc.worker (Bull queue consumer) with PM2..."
     run_as_deploy_user "pm2 delete backend-bc-worker 2>/dev/null || true"
-    run_as_deploy_user "cd \"$PM2_BACKEND_CWD\" && pm2 start $BC_WORKER_ENTRY --name backend-bc-worker --time --update-env" || warn "Failed to start backend-bc-worker (queue jobs will not be processed)"
+    run_as_deploy_user "cd \"$PM2_BACKEND_CWD\" && pm2 start $BC_WORKER_ENTRY --name backend-bc-worker $(node_caps backend-bc-worker) --time --update-env" || warn "Failed to start backend-bc-worker (queue jobs will not be processed)"
 fi
 
-run_as_deploy_user "cd \"$PM2_BACKEND_CWD\" && pm2 start $BACKEND_ENTRY --name backend --time --update-env" || error "Failed to start backend"
+run_as_deploy_user "cd \"$PM2_BACKEND_CWD\" && pm2 start $BACKEND_ENTRY --name backend $(node_caps backend) --time --update-env" || error "Failed to start backend"
 
 # Wait for backend to actually start listening. Avoids transient 502s right after PM2 restart.
 if ! wait_for_http "Backend" "http://127.0.0.1:${BACKEND_PORT:-8080}/ping" 60 2; then
@@ -1246,8 +1276,8 @@ elif [ -n "${PUSH_DIR:-}" ] && [ -d "$PUSH_DIR" ] && [ "${PUSH_ENABLED:-true}" =
     run_as_deploy_user "pm2 delete push-worker 2>/dev/null || true"
 
     # Start server + worker; use PUSH_PORT from env (setup-env.sh persists it into .deploy.env).
-    run_as_deploy_user "cd \"$PUSH_DIR\" && PUSH_PORT=${PUSH_PORT:-8098} pm2 start ./server.js --name push --time --update-env" || warn "Failed to start push service"
-    run_as_deploy_user "cd \"$PUSH_DIR\" && pm2 start ./worker.js --name push-worker --time --update-env" || warn "Failed to start push worker"
+    run_as_deploy_user "cd \"$PUSH_DIR\" && PUSH_PORT=${PUSH_PORT:-8098} pm2 start ./server.js --name push $(node_caps push) --time --update-env" || warn "Failed to start push service"
+    run_as_deploy_user "cd \"$PUSH_DIR\" && pm2 start ./worker.js --name push-worker $(node_caps push-worker) --time --update-env" || warn "Failed to start push worker"
 
     if ! wait_for_http "Push service" "http://127.0.0.1:${PUSH_PORT:-8098}/health" 30 2; then
         warn "Push service did not respond to /health within timeout."
@@ -1284,7 +1314,7 @@ elif [ "${AI_SERVICE_ENABLED}" == "true" ]; then
     
     log "Starting AI service with PM2..."
     run_as_deploy_user "pm2 delete ai-service 2>/dev/null || true"
-    run_as_deploy_user "cd \"$AI_SERVICE_DIR\" && pm2 start ./dist/server.js --name ai-service --time --update-env" || warn "Failed to start AI service"
+    run_as_deploy_user "cd \"$AI_SERVICE_DIR\" && pm2 start ./dist/server.js --name ai-service $(node_caps ai-service) --time --update-env" || warn "Failed to start AI service"
 fi
 
 # Build and start Docs Parse Service (if enabled)
@@ -1303,9 +1333,11 @@ elif [ "${DOCS_PARSE_ENABLED}" == "true" ]; then
     log "Starting docs parse service with PM2..."
     run_as_deploy_user "pm2 delete docs-parse 2>/dev/null || true"
     if [ -f "ecosystem.config.js" ]; then
+        # The caps come from the ecosystem file itself (pm2 ignores the CLI
+        # limits when it starts from a config file); the env overrides apply there too.
         run_as_deploy_user "cd \"$DOCS_PARSE_DIR\" && pm2 start ecosystem.config.js --only docs-parse --time --update-env" || warn "Failed to start docs parse service"
     else
-        run_as_deploy_user "cd \"$DOCS_PARSE_DIR\" && pm2 start index.js --name docs-parse --time --update-env" || warn "Failed to start docs parse service"
+        run_as_deploy_user "cd \"$DOCS_PARSE_DIR\" && pm2 start index.js --name docs-parse $(node_caps docs-parse) --time --update-env" || warn "Failed to start docs parse service"
     fi
 fi
 
@@ -1644,7 +1676,7 @@ if [ "${MCP_ENABLED:-false}" == "true" ]; then
         if [ -f "$MCP_DIR/dist/index.js" ]; then
             log "Starting MCP server with PM2..."
             run_as_deploy_user "pm2 delete mcp 2>/dev/null || true"
-            run_as_deploy_user "cd \"$MCP_DIR\" && pm2 start dist/index.js --name mcp --time --update-env" \
+            run_as_deploy_user "cd \"$MCP_DIR\" && pm2 start dist/index.js --name mcp $(node_caps mcp) --time --update-env" \
                 || warn "Failed to start MCP server"
             if ! wait_for_http "MCP server" "http://127.0.0.1:${MCP_PORT:-3030}/healthz" 30 2; then
                 warn "MCP server did not respond to /healthz within timeout."

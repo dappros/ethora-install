@@ -14,6 +14,26 @@ default is not what you want.
 
 ## 2610 (development line, September 2026)
 
+**Every Node service runs with a heap cap and a memory restart limit.** The
+processes the installer starts with pm2 now get a V8 heap ceiling
+(`--max-old-space-size`) and a pm2 restart limit (`--max-memory-restart`):
+backend 768/1024 MB, backend-jobs 384/512, backend-bc-worker 256/384,
+ai-service 384/512, mcp 384/512, docs-parse 384/512, push and push-worker
+192/256 each (heap/restart). The restart limits sit above the highest
+value each service reached in a week of measurements on QA and production, so
+a healthy service does not meet them; a leak or a burst in one process now
+ends in a restart of that process
+(`pm2 list` shows the restart count, `~/.pm2/pm2.log` names the limit)
+instead of the whole host swapping until it freezes. Image mode and the
+compose bundle set the same numbers as `NODE_OPTIONS` and `mem_limit`. To
+change one on a host install, add `export ETHORA_<SERVICE>_HEAP_MB=...` and
+`export ETHORA_<SERVICE>_RESTART_MB=...` to `deploy/.deploy.env` (the
+service name in upper case with `_` for `-`, for example
+`ETHORA_BACKEND_JOBS_HEAP_MB=512`) and run `update.sh`; updates keep lines
+they did not write. In the compose forms edit the two values in
+`docker-compose.yml`. Applied on the next update. The mcp number assumes the
+session cap `ETHORA_MCP_MAX_SESSIONS` (64, in the env template) is in place.
+
 **Moderation runs only the image classifiers the image level needs.** The
 API now tells the moderation service which image models to run for each
 upload, from the effective image level (install `TS_IMAGE_LEVEL` and the

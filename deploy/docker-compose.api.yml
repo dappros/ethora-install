@@ -45,11 +45,19 @@ x-api-common: &api-common
       max-size: "50m"
       max-file: "5"
 
+# Heap and memory caps per Node service, the same numbers the pm2 start lines
+# in setup-node-services.sh use (node_caps; agreed in DPP-881): V8 stops the
+# heap at NODE_OPTIONS --max-old-space-size, and the container is restarted
+# by its restart policy once it reaches mem_limit, so one process can no
+# longer grow until the host swaps. Change them together with node_caps.
 services:
   backend:
     <<: *api-common
     container_name: ethora-backend
     command: ["api"]
+    environment:
+      NODE_OPTIONS: --max-old-space-size=768
+    mem_limit: 1024m
     volumes:
       - ${ETHORA_API_UPLOADS_DIR:-./generated/api-uploads}:/app/dist/uploads
 
@@ -57,6 +65,9 @@ services:
     <<: *api-common
     container_name: ethora-backend-jobs
     command: ["jobs"]
+    environment:
+      NODE_OPTIONS: --max-old-space-size=384
+    mem_limit: 512m
     depends_on:
       - backend
 
@@ -64,6 +75,9 @@ services:
     <<: *api-common
     container_name: ethora-backend-bc-worker
     command: ["bc-worker"]
+    environment:
+      NODE_OPTIONS: --max-old-space-size=256
+    mem_limit: 384m
     profiles: ["blockchain"]
     depends_on:
       - backend
@@ -78,6 +92,9 @@ services:
     command: ["ai-service"]
     env_file:
       - ${ETHORA_AI_ENV_FILE:-../ethora-backend/services/ai/ai-service/.env}
+    environment:
+      NODE_OPTIONS: --max-old-space-size=384
+    mem_limit: 512m
     volumes:
       - ${ETHORA_AI_ENV_FILE:-../ethora-backend/services/ai/ai-service/.env}:/app/ai-service/.env:ro
     network_mode: host
@@ -91,6 +108,9 @@ services:
     command: ["docs-parse"]
     env_file:
       - ${ETHORA_DOCS_PARSE_ENV_FILE:-../ethora-backend/services/ai/docs-parse/.env}
+    environment:
+      NODE_OPTIONS: --max-old-space-size=384
+    mem_limit: 512m
     network_mode: host
     restart: unless-stopped
     logging: { driver: json-file, options: { max-size: "20m", max-file: "3" } }
@@ -104,6 +124,9 @@ services:
     command: ["server"]
     env_file:
       - ${ETHORA_PUSH_ENV_FILE:-../ethora-backend/services/push/.env}
+    environment:
+      NODE_OPTIONS: --max-old-space-size=192
+    mem_limit: 256m
     volumes:
       - ${ETHORA_PUSH_ENV_FILE:-../ethora-backend/services/push/.env}:/app/push/.env:ro
       - ${ETHORA_PUSH_UPLOADS_DIR:-./generated/push-uploads}:${ETHORA_PUSH_UPLOADS_DIR:-/app/push/uploads}
@@ -118,6 +141,9 @@ services:
     command: ["worker"]
     env_file:
       - ${ETHORA_PUSH_ENV_FILE:-../ethora-backend/services/push/.env}
+    environment:
+      NODE_OPTIONS: --max-old-space-size=192
+    mem_limit: 256m
     volumes:
       - ${ETHORA_PUSH_ENV_FILE:-../ethora-backend/services/push/.env}:/app/push/.env:ro
       - ${ETHORA_PUSH_UPLOADS_DIR:-./generated/push-uploads}:${ETHORA_PUSH_UPLOADS_DIR:-/app/push/uploads}
@@ -148,6 +174,11 @@ services:
     profiles: ["mcp"]
     env_file:
       - ${ETHORA_MCP_ENV_FILE:-../ethora-mcp-server/.env}
+    # 384 MB holds only with ETHORA_MCP_MAX_SESSIONS (default 64, in the env
+    # template): without a session cap the server grows without bound.
+    environment:
+      NODE_OPTIONS: --max-old-space-size=384
+    mem_limit: 512m
     network_mode: host
     restart: unless-stopped
     logging: { driver: json-file, options: { max-size: "20m", max-file: "3" } }

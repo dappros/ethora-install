@@ -2417,6 +2417,8 @@ services:
     command: ["api"]
     environment:
       - SERVICE_FQDN_API_8080
+      - NODE_OPTIONS=--max-old-space-size=768
+    mem_limit: 1024m
     volumes: *api-volumes
     depends_on:
       config:
@@ -2435,6 +2437,9 @@ services:
     image: docker.io/dappros/ethora-api:2610
     entrypoint: ["tini", "--", "bash", "/ethora/scripts/api-entrypoint.sh"]
     command: ["jobs"]
+    environment:
+      - NODE_OPTIONS=--max-old-space-size=384
+    mem_limit: 512m
     volumes: *api-volumes
     depends_on:
       api:

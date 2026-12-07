@@ -147,6 +147,21 @@ grep -q "^    copytruncate" "$T/lr/ethora-pm2" && ok "the live file is truncated
 [ "$(echo "$out" | grep -c 'log rotation written')" = 1 ] && ok "a second run with the same content writes nothing" || fail "idempotence" "$out"
 grep -q 'ensure_pm2_logrotate$' "$S/setup-node-services.sh" && ok "it runs on every install and update" || fail "not called"
 
+echo "# setup-node-services.sh: every pm2 service starts with a heap cap and a restart limit (DPP-881)"
+sed -n '/^node_caps()/,/^}/p' "$S/setup-node-services.sh" | tr -d '\r' > "$T/node_caps.sh"
+[ -s "$T/node_caps.sh" ] && bash -n "$T/node_caps.sh" && ok "node_caps parses" || fail "function missing or broken"
+caps() { bash -c 'source "$1"; shift; node_caps "$@"' _ "$T/node_caps.sh" "$@"; }
+[ "$(caps backend)" = "--max-memory-restart 1024M --node-args=--max-old-space-size=768" ] && ok "backend: 768 MB heap, restart past 1024 MB" || fail "backend caps" "$(caps backend)"
+[ "$(caps push-worker)" = "--max-memory-restart 256M --node-args=--max-old-space-size=192" ] && ok "push-worker: 192 MB heap, restart past 256 MB" || fail "push-worker caps" "$(caps push-worker)"
+[ -z "$(caps frontend)" ] && ok "a service outside the table gets no flags" || fail "unknown service" "$(caps frontend)"
+[ "$(ETHORA_BACKEND_JOBS_HEAP_MB=512 ETHORA_BACKEND_JOBS_RESTART_MB=700 caps backend-jobs)" = "--max-memory-restart 700M --node-args=--max-old-space-size=512" ] \
+  && ok "ETHORA_<SERVICE>_HEAP_MB / _RESTART_MB from .deploy.env override the table" || fail "override" "$(ETHORA_BACKEND_JOBS_HEAP_MB=512 ETHORA_BACKEND_JOBS_RESTART_MB=700 caps backend-jobs)"
+[ "$(ETHORA_BACKEND_HEAP_MB=lots ETHORA_BACKEND_RESTART_MB= caps backend)" = "$(caps backend)" ] && ok "a non-numeric or empty override is ignored" || fail "bad override"
+for svc in backend backend-jobs backend-bc-worker push push-worker ai-service mcp; do
+  grep -qF -- "--name $svc \$(node_caps $svc) --time --update-env" "$S/setup-node-services.sh" || fail "$svc starts without node_caps"
+done; ok "backend, jobs, bc-worker, push, push-worker, ai-service and mcp start with their caps"
+grep -qF -- 'pm2 start index.js --name docs-parse $(node_caps docs-parse)' "$S/setup-node-services.sh" && ok "the docs-parse fallback start carries its caps (the ecosystem file has its own)" || fail "docs-parse fallback"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

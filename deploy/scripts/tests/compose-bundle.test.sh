@@ -28,6 +28,14 @@ for fn in norm_host valid_host valid_email valid_key; do
 done
 # templates/ are verbatim copies of the installer's, checked above.
 grep -rn --exclude-dir=templates $'\xe2\x80\x94' "$BUNDLE" >/dev/null && fail "em dash in the bundle" "$(grep -rln --exclude-dir=templates $'\xe2\x80\x94' "$BUNDLE")" || ok "no em dashes in the bundle"
+# Heap cap and memory limit on every Node service, the installer's numbers
+# (setup-node-services.sh node_caps, DPP-881): heap/limit in MB.
+for pair in api:768/1024 jobs:384/512 ai-service:384/512 docs-parse:384/512 push:192/256 push-worker:192/256 mcp:384/512; do
+  svc="${pair%%:*}"; heap="${pair#*:}"; heap="${heap%/*}"; lim="${pair##*/}"
+  block="$(awk -v s="  $svc:" '$0==s{f=1;next} f&&/^  [a-z-]+:$/{exit} f' "$BUNDLE/docker-compose.yml")"
+  echo "$block" | grep -q "^      NODE_OPTIONS: --max-old-space-size=$heap\$" || fail "$svc: heap cap is not $heap MB"
+  echo "$block" | grep -q "^    mem_limit: ${lim}m\$" || fail "$svc: mem_limit is not ${lim}m"
+done; ok "every Node service carries the installer's heap cap and memory limit"
 
 echo "# platforms/coolify"
 CT="$BUNDLE/platforms/coolify/ethora-core.yaml"

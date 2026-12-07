@@ -169,6 +169,9 @@ services:
         max-size: "20m"
         max-file: "5"
     command: ["api"]
+    environment:
+      NODE_OPTIONS: --max-old-space-size=768
+    mem_limit: 1024m
     depends_on:
       config:
         condition: service_completed_successfully
@@ -198,6 +201,9 @@ services:
         max-size: "20m"
         max-file: "5"
     command: ["jobs"]
+    environment:
+      NODE_OPTIONS: --max-old-space-size=384
+    mem_limit: 512m
     depends_on:
       api:
         condition: service_healthy
