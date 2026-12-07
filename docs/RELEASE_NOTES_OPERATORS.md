@@ -14,6 +14,19 @@ default is not what you want.
 
 ## 2610 (development line, September 2026)
 
+**Moderation runs only the image classifiers the image level needs.** The
+API now tells the moderation service which image models to run for each
+upload, from the effective image level (install `TS_IMAGE_LEVEL` and the
+App's own level): `custom` (the default) and `off` run NudeNet only,
+`relaxed` adds Falconsai, `standard` and `strict` add AdamCodd. On a default
+install an image check takes about 40 ms instead of about 355 ms (the same
+per video frame), and with `lazy_image_models` (see further down) Falconsai
+and AdamCodd never load unless an App's level needs them. Decisions do not change. The
+Falconsai and AdamCodd scores in the moderation and evidence views show
+"not run" where the level does not use them. No `deploy.yml` change; update
+the API and the moderation container together (either one alone keeps
+running every model, as before).
+
 **Messages can be translated only when someone reads them
 (`services.ejabberd.translate_mode: on_demand`).** In sync and async modes
 `mod_translate` translates every room message into every language of the
