@@ -1,0 +1,14 @@
+# Webhook benchmark overlay for the local compose stack (deploy/compose).
+# Lets jobs deliver to the receiver on the host (a private address) and takes
+# the delivery settings under test from the shell running `docker compose`.
+# Used through run.sh, which adds it to COMPOSE_FILE.
+services:
+  api:
+    environment:
+      WEBHOOK_ALLOW_PRIVATE: "1"
+      RATE_LIMIT_DISABLED: "true"
+  jobs:
+    environment:
+      WEBHOOK_ALLOW_PRIVATE: "1"
+      WEBHOOK_DELIVERY_CONCURRENCY: "${WEBHOOK_DELIVERY_CONCURRENCY:-50}"
+      WEBHOOK_TIMEOUT_MS: "${WEBHOOK_TIMEOUT_MS:-10000}"
