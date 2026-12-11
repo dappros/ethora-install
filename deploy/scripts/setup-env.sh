@@ -1289,6 +1289,29 @@ if [ "${IMMUTABLE_LOGS_ENABLED:-false}" != "true" ]; then
     export IMMUTABLE_LOGS_AWS_REGION=""
     export IMMUTABLE_LOGS_AWS_S3_BUCKET_NAME=""
 fi
+# --- POSTGRES_PASSWORD (begin) ---
+# ejabberd's database role on the postgres service. install.sh generates the
+# password for a new install; an install from before PostgreSQL has no
+# POSTGRES_PASSWORD in .deploy.env yet, so it is taken from
+# databases.postgres.password in deploy.yml or generated here, once, and
+# persisted: the ejabberd.yml render, the backend's MAM_PG_PASSWORD, the
+# postgres container's first start and ensure-ejabberd-postgres.sh all read
+# it from .deploy.env (update.sh re-sources the file after this script).
+if [ -z "${POSTGRES_PASSWORD:-}" ] || [ "${POSTGRES_PASSWORD:-}" == "null" ]; then
+    postgres_password_config=""
+    if [ -f "${CONFIG_FILE:-}" ] && command -v yq >/dev/null 2>&1; then
+        postgres_password_config="$(yq eval '.databases.postgres.password // ""' "$CONFIG_FILE" 2>/dev/null || echo "")"
+    fi
+    [ "$postgres_password_config" == "null" ] && postgres_password_config=""
+    if [ -n "$postgres_password_config" ]; then
+        export POSTGRES_PASSWORD="$postgres_password_config"
+    else
+        export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+        log "Generated POSTGRES_PASSWORD for ejabberd's database role (kept in .deploy.env)"
+    fi
+fi
+persist_env_var "POSTGRES_PASSWORD" "${POSTGRES_PASSWORD:-}"
+# --- POSTGRES_PASSWORD (end) ---
 persist_env_var "IMMUTABLE_LOGS_ENABLED" "${IMMUTABLE_LOGS_ENABLED:-false}"
 persist_env_var "IMMUTABLE_LOGS_INTERVAL_HOURS" "${IMMUTABLE_LOGS_INTERVAL_HOURS:-}"
 persist_env_var "IMMUTABLE_LOGS_AWS_ACCESS_KEY_ID" "${IMMUTABLE_LOGS_AWS_ACCESS_KEY_ID:-}"

@@ -65,6 +65,23 @@ out="$(ENV_FILE="$E" KEYF="$key_file" bash -c 'source "$1"; persist_env_var SOME
 echo "$out" | grep -q "line breaks" && loads "$E" && grep -q '^export OTHER_KEY="fine"$' "$E" && ! grep -q SOME_KEY "$E" \
   && ok "refused, file loadable, the next key written" || fail "persist_env_var guard" "$out; $(cat "$E")"
 
+echo "# setup-env.sh: POSTGRES_PASSWORD on an install from before PostgreSQL (none in .deploy.env yet)"
+sed -n '/^# --- POSTGRES_PASSWORD (begin) ---/,/^# --- POSTGRES_PASSWORD (end) ---/p' "$S/setup-env.sh" | tr -d '\r' > "$T/pgpw.sh"
+[ -s "$T/pgpw.sh" ] && ok "the POSTGRES_PASSWORD block is in setup-env.sh" || fail "POSTGRES_PASSWORD block missing"
+PE="$T/pgpw.env"; PY="$T/pgpw-deploy.yml"
+pgpw() { bash -c 'source "$1"; log() { :; }; source "$2"; printf "%s" "${POSTGRES_PASSWORD:-}"' _ "$T/persist.sh" "$T/pgpw.sh" 2>/dev/null; }
+printf 'export API_DOMAIN="api.example.com"\n' > "$PE"; printf 'databases:\n  postgres:\n    port: 5432\n' > "$PY"
+pw="$(env -u POSTGRES_PASSWORD ENV_FILE="$PE" CONFIG_FILE="$PY" bash -c "$(declare -f pgpw); T='$T'; pgpw")"
+[ "${#pw}" = 48 ] && grep -q "^export POSTGRES_PASSWORD=\"$pw\"\$" "$PE" && grep -q '^export API_DOMAIN="api.example.com"$' "$PE" \
+  && ok "generated (48 hex chars) and persisted next to the other keys" || fail "generated and persisted" "pw='$pw'; $(cat "$PE")"
+pw2="$(ENV_FILE="$PE" CONFIG_FILE="$PY" POSTGRES_PASSWORD="$pw" bash -c "$(declare -f pgpw); T='$T'; pgpw")"
+[ "$pw2" = "$pw" ] && [ "$(grep -c '^export POSTGRES_PASSWORD=' "$PE")" = 1 ] && ok "a value already in the env is kept, one line in the file" || fail "kept" "pw2='$pw2'; $(cat "$PE")"
+if command -v yq >/dev/null 2>&1; then
+  printf 'databases:\n  postgres:\n    password: from-deploy-yml\n' > "$PY"
+  pw3="$(env -u POSTGRES_PASSWORD ENV_FILE="$PE" CONFIG_FILE="$PY" bash -c "$(declare -f pgpw); T='$T'; pgpw")"
+  [ "$pw3" = "from-deploy-yml" ] && grep -q '^export POSTGRES_PASSWORD="from-deploy-yml"$' "$PE" && ok "databases.postgres.password from deploy.yml wins over generating" || fail "deploy.yml password" "pw3='$pw3'; $(cat "$PE")"
+else echo "  skip databases.postgres.password from deploy.yml (yq not available)"; fi
+
 echo "# setup-ejabberd-config.sh renders a copy of the template and installs it only when it passes"
 D="$T/install"; mkdir -p "$D/deploy/scripts" "$D/ejabberd-docker/docker"
 cp "$S/setup-ejabberd-config.sh" "$S/check-deploy-env.sh" "$S/check-ejabberd-config.sh" "$S/load-data-env.sh" "$S/refresh-deploy-env.sh" "$D/deploy/scripts/"
