@@ -56,7 +56,7 @@ deploy refuses to run when they overlap.
 |---|---|---|---|
 | **source** (`paths.source`) | `~/ethora-install-shared` | the git checkout you run the scripts from, plus the only `deploy.yml` | git, on every update |
 | **target** (`paths.base`) | `~/ethora` | the live install: built code, rendered `.env` files, what PM2 and nginx serve | `install.sh` / `update.sh` |
-| **data** (`DATA_DIR`) | `~/ethora-data` | MongoDB, MinIO, MySQL and Redis volumes | the databases only; never a deploy |
+| **data** (`DATA_DIR`) | `~/ethora-data` | MongoDB, MinIO, PostgreSQL and Redis volumes | the databases only; never a deploy |
 
 `~` is the home of the user who runs `sudo` (normally `ubuntu`). The source
 and target directories are set in `deploy/config/deploy.yml`:
@@ -202,7 +202,7 @@ Useful `install.sh` flags:
 | Flag | Effect |
 |---|---|
 | `--yes` | never prompt (scripted installs) |
-| `--reset` | wipe MongoDB and MySQL data, then install (all apps, users and chats gone) |
+| `--reset` | wipe MongoDB and PostgreSQL data, then install (all apps, users and chats gone) |
 | `--reinstall --yes` | delete the target directory and install from scratch; data directory untouched |
 | `--cleanup-only` | stop and remove the stack without installing |
 | `--base-dir DIR` | override `paths.base` for this run |
@@ -269,7 +269,7 @@ After an update:
 ```bash
 deploy/scripts/health-check.sh     # every service, the license state, external URLs
 pm2 list                           # backend, backend-jobs, backend-bc-worker, push, push-worker, ai-service, docs-parse, sdk-playground, mcp
-docker ps                          # mongo, redis, xmpp, mysql, minio, ai-postgres, uptime
+docker ps                          # mongo, redis, xmpp, postgres, minio, ai-postgres, uptime
 ```
 
 Changing configuration between releases is the same command: edit
@@ -523,7 +523,7 @@ system diagram: [`docs/DEPLOY_ARCHITECTURE.md`](../docs/DEPLOY_ARCHITECTURE.md).
 ```bash
 deploy/scripts/health-check.sh                 # names the failing component
 pm2 logs <service> --lines 300 --nostream      # backend, backend-jobs, ai-service, push, ...
-docker logs --tail 200 deploy-<svc>-1          # mongo, mysql, xmpp, minio, redis
+docker logs --tail 200 deploy-<svc>-1          # mongo, postgres, xmpp, minio, redis
 ```
 
 nginx logs are in `/var/log/nginx/`; the install and update logs are
@@ -995,9 +995,9 @@ databases:
   mongo:
     port: 27017
     database: ethora_prod
-  mysql:
-    port: 3306
-    root_password: # Auto-generated if not provided
+  postgres:
+    port: 5432
+    password: # Auto-generated if not provided
   redis:
     port: 6379
 ```
@@ -1124,7 +1124,7 @@ The commands are in [Install](#install). What the installer does, in order:
 4. Validates `deploy.yml` (`validate.sh`), including the license block.
 5. Renders every `.env` and config file from `deploy.yml` (`setup-env.sh`, `setup-ejabberd-config.sh`).
 6. Obtains or installs TLS certificates and writes the nginx vhosts (`setup-nginx.sh`).
-7. Stops any previous Ethora stack, then starts the Docker services (MongoDB, Redis, MinIO, MySQL, ejabberd, AI Postgres, uptime) and waits for them.
+7. Stops any previous Ethora stack, then starts the Docker services (MongoDB, Redis, MinIO, PostgreSQL, ejabberd, AI Postgres, uptime) and waits for them.
 8. Seeds the base app and admin user (`init-services.sh`).
 9. Builds and starts the Node services under PM2, or their containers in image mode (`setup-node-services.sh`).
 10. Runs pending data migrations (`run-migrations.sh`).
@@ -1141,7 +1141,7 @@ The deployment system sets up:
   - Crawler service (optional; enabled via `services.crawler.enabled` + `features.ai_service: true`)
 
 - **Ejabberd XMPP Server**
-  - MySQL database
+  - PostgreSQL database
   - Custom modules
   - SSL/TLS encryption
 
@@ -1195,7 +1195,7 @@ The deployment system sets up:
 
 The install needs three inbound ports: 22 (SSH), 80 and 443 (nginx, which
 also proxies the XMPP websocket on the `xmpp.` domain). Everything else the
-installer publishes from docker (MongoDB, Redis, MySQL, MinIO, the
+installer publishes from docker (MongoDB, Redis, PostgreSQL, MinIO, the
 crawler, ejabberd's 5280/5443, the AI and uptime Postgres, the uptime
 service) is bound to 127.0.0.1 and is not reachable from other hosts. Note
 that a host firewall does not protect docker-published ports: docker inserts
@@ -1227,7 +1227,7 @@ tunnel: `ssh -L 27017:127.0.0.1:27017 ubuntu@<host>`.
 ### Database Security
 
 - MongoDB: replica set, listens on 127.0.0.1 only, no authentication
-- MySQL: root password auto-generated, listens on 127.0.0.1 only
+- PostgreSQL: password auto-generated, listens on 127.0.0.1 only
 - Redis: no password, listens on 127.0.0.1 only
 
 ### Service Isolation
@@ -1313,7 +1313,7 @@ sudo crontab -e
 ```
 
 The maintenance script checks:
-- **Docker services**: MongoDB, MySQL, Redis, MinIO, Ejabberd, Crawler
+- **Docker services**: MongoDB, PostgreSQL, Redis, MinIO, Ejabberd, Crawler
 - **PM2 services**: Backend, Frontend (dev mode), AI Service, Docs Parse Service
 
 ## Support

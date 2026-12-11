@@ -27,7 +27,7 @@ for f in update.sh setup-ejabberd-config.sh refresh-deploy-env.sh setup-env.sh x
 done
 
 echo "# check-deploy-env.sh"
-good="$T/good.env"; printf 'export A="1"\nexport MYSQL_ROOT_PASSWORD="s3cret"\n' > "$good"
+good="$T/good.env"; printf 'export A="1"\nexport POSTGRES_PASSWORD="s3cret"\n' > "$good"
 bash "$S/check-deploy-env.sh" "$good" >/dev/null 2>&1 && ok "a loadable file passes" || fail "good file"
 # The shape prod's file had on 2026-11-20: a multi-line value whose first line
 # a later rewrite removed, its tail left behind as bare lines.
@@ -41,7 +41,7 @@ bash "$S/check-deploy-env.sh" "$T/missing.env" >/dev/null 2>&1; [ $? = 1 ] && ok
 echo "# refresh-deploy-env.sh: a value with line breaks never reaches .deploy.env"
 # The writer functions on their own; the script's yq reads are not needed here.
 sed -n '/^escape_env_value()/,/^# Domains/p' "$S/refresh-deploy-env.sh" | tr -d '\r' > "$T/writer.sh"
-E="$T/.deploy.env"; printf 'export API_DOMAIN="api.example.com"\nexport MYSQL_ROOT_PASSWORD="s3cret"\n' > "$E"
+E="$T/.deploy.env"; printf 'export API_DOMAIN="api.example.com"\nexport POSTGRES_PASSWORD="s3cret"\n' > "$E"
 # A PEM-shaped multi-line value. The header is assembled at run time so the
 # file never carries a literal key header: sync-ethora-install.yml refuses to
 # publish deploy/ when it finds one.
@@ -56,7 +56,7 @@ echo "$out" | grep -q "line breaks" && ok "the multi-line value is refused with 
 loads "$E" && ok ".deploy.env still loads after two refreshes" || fail "file loadable" "$(cat "$E")"
 grep -q '^export API_DOMAIN="api2.example.com"$' "$E" && ok "a normal value is still written" || fail "normal write" "$(cat "$E")"
 ! grep -q 'APPLE_SIGNIN_PRIVATE_KEY' "$E" && ok "the refused key is not in the file" || fail "refused key absent"
-grep -q '^export MYSQL_ROOT_PASSWORD="s3cret"$' "$E" && ok "other keys kept" || fail "other keys"
+grep -q '^export POSTGRES_PASSWORD="s3cret"$' "$E" && ok "other keys kept" || fail "other keys"
 
 echo "# setup-env.sh: the same guard in persist_env_var"
 sed -n '/^persist_env_var()/,/^}/p' "$S/setup-env.sh" | tr -d '\r' > "$T/persist.sh"
@@ -69,10 +69,10 @@ echo "# setup-ejabberd-config.sh renders a copy of the template and installs it 
 D="$T/install"; mkdir -p "$D/deploy/scripts" "$D/ejabberd-docker/docker"
 cp "$S/setup-ejabberd-config.sh" "$S/check-deploy-env.sh" "$S/check-ejabberd-config.sh" "$S/load-data-env.sh" "$S/refresh-deploy-env.sh" "$D/deploy/scripts/"
 tpl="$T/ejabberd-prod.template.yml"
-printf 'hosts:\n  - xmpp.ethoradev.com\n\nauth_method: [sql]\nsql_type: mysql\nsql_server: "mysql"\nsql_username: "root"\nsql_password: "root"\n' > "$tpl"
+printf 'hosts:\n  - xmpp.ethoradev.com\n\nauth_method: [sql]\nsql_type: pgsql\nsql_server: "postgres"\nsql_port: 5432\nsql_database: "ejabberd"\nsql_username: "ejabberd"\nsql_password: "ejabberd"\n' > "$tpl"
 live="$D/ejabberd-docker/docker/ejabberd-prod.yml"
 printf 'hosts:\n  - xmpp.test.example\n\nauth_method: [sql, jwt, anonymous]\nsql_password: "old-pw"\n# rendered earlier\n' > "$live"; chmod 644 "$live"
-write_env() { printf 'export API_DOMAIN="api.test.example"\nexport XMPP_DOMAIN="xmpp.test.example"\nexport MYSQL_ROOT_PASSWORD="%s"\nexport EJABBERD_CONFIG_NAME="ejabberd-prod.yml"\nexport DATA_DIR="%s/data"\n' "$1" "$T" > "$D/deploy/.deploy.env"; }
+write_env() { printf 'export API_DOMAIN="api.test.example"\nexport XMPP_DOMAIN="xmpp.test.example"\nexport POSTGRES_PASSWORD="%s"\nexport EJABBERD_CONFIG_NAME="ejabberd-prod.yml"\nexport DATA_DIR="%s/data"\n' "$1" "$T" > "$D/deploy/.deploy.env"; }
 write_env "pw-123"
 out="$(EJABBERD_CONFIG_TEMPLATE="$tpl" bash "$D/deploy/scripts/setup-ejabberd-config.sh" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && ok "render from the template succeeds" || fail "render rc=$rc" "$out"
@@ -80,10 +80,10 @@ grep -q '^  - xmpp.test.example$' "$live" && grep -q '^sql_password: "pw-123"$' 
   && ok "the live file is the rendered template" || fail "live content" "$(cat "$live")"
 [ "$(stat -c %a "$live")" = 644 ] && ok "mode of the live file kept (644)" || fail "mode" "$(stat -c %a "$live")"
 ! ls "$D"/ejabberd-docker/docker/*.render.* >/dev/null 2>&1 && ok "no render temp file left" || fail "temp left"
-grep -q 'xmpp.ethoradev.com' "$tpl" && grep -q '"root"' "$tpl" && ok "the template itself is untouched" || fail "template changed"
+grep -q 'xmpp.ethoradev.com' "$tpl" && grep -q 'sql_password: "ejabberd"' "$tpl" && ok "the template itself is untouched" || fail "template changed"
 
 cp "$live" "$T/live.before"
-# No MySQL password to put in: the result still carries the template's and is refused.
+# No PostgreSQL password to put in: the result still carries the template's and is refused.
 write_env ""
 out="$(EJABBERD_CONFIG_TEMPLATE="$tpl" bash "$D/deploy/scripts/setup-ejabberd-config.sh" 2>&1)"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q "left as it was" && ok "a result still on the default password is refused" || fail "refuse default" "$out"
@@ -102,13 +102,16 @@ out="$(bash "$D/deploy/scripts/setup-ejabberd-config.sh" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && grep -q '^sql_password: "pw-456"$' "$live" && ok "in-place render still works" || fail "in-place" "$out"
 
 echo "# check-ejabberd-config.sh"
-out="$(XMPP_DOMAIN=xmpp.test.example MYSQL_ROOT_PASSWORD=pw-456 bash "$S/check-ejabberd-config.sh" "$tpl" "$tpl" 2>&1)"; rc=$?
+out="$(XMPP_DOMAIN=xmpp.test.example POSTGRES_PASSWORD=pw-456 bash "$S/check-ejabberd-config.sh" "$tpl" "$tpl" 2>&1)"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q "sql_password" && echo "$out" | grep -q "hosts" && ok "the repository default is refused (password and host)" || fail "default refused" "$out"
-XMPP_DOMAIN=xmpp.test.example MYSQL_ROOT_PASSWORD=pw-456 bash "$S/check-ejabberd-config.sh" "$live" "$tpl" >/dev/null 2>&1 && ok "the rendered file passes" || fail "rendered passes"
-out="$(XMPP_DOMAIN=xmpp.test.example MYSQL_ROOT_PASSWORD=other bash "$S/check-ejabberd-config.sh" "$live" 2>&1)"; rc=$?
+XMPP_DOMAIN=xmpp.test.example POSTGRES_PASSWORD=pw-456 bash "$S/check-ejabberd-config.sh" "$live" "$tpl" >/dev/null 2>&1 && ok "the rendered file passes" || fail "rendered passes"
+out="$(XMPP_DOMAIN=xmpp.test.example POSTGRES_PASSWORD=other bash "$S/check-ejabberd-config.sh" "$live" 2>&1)"; rc=$?
 [ "$rc" = 1 ] && ! echo "$out" | grep -q "other" && ! echo "$out" | grep -q "pw-456" && ok "a wrong password is refused without printing any password" || fail "no secrets" "$out"
 XMPP_DOMAIN=xmpp.test.example bash "$S/check-ejabberd-config.sh" "$T/nope.yml" >/dev/null 2>&1; [ $? = 1 ] && ok "a missing config is refused" || fail "missing cfg"
-XMPP_DOMAIN=xmpp.test.example bash "$S/check-ejabberd-config.sh" "$live" >/dev/null 2>&1 && ok "without MYSQL_ROOT_PASSWORD only the host is checked" || fail "host only"
+XMPP_DOMAIN=xmpp.test.example bash "$S/check-ejabberd-config.sh" "$live" >/dev/null 2>&1 && ok "without POSTGRES_PASSWORD only the host is checked" || fail "host only"
+printf 'hosts:\n  - xmpp.test.example\n\nsql_type: mysql\nsql_password: "pw-456"\n' > "$T/mysql.yml"
+out="$(XMPP_DOMAIN=xmpp.test.example POSTGRES_PASSWORD=pw-456 bash "$S/check-ejabberd-config.sh" "$T/mysql.yml" 2>&1)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q "sql_type" && ok "a config still on MySQL (sql_type) is refused" || fail "sql_type refused" "$out"
 
 echo "# update.sh wiring"
 U="$S/update.sh"

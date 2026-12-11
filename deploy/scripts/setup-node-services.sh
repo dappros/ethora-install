@@ -1071,7 +1071,7 @@ API_COMPOSE_FILE="$DEPLOY_DIR/docker-compose.api.yml"
 # backend .env, uploads under DATA_DIR. Blockchain worker only when enabled.
 # The compose file declares its own project name (ethora-api) so it can never
 # see the enterprise stack's containers as orphans. Do NOT add
-# --remove-orphans here: with a shared project it removed Mongo/XMPP/MySQL/
+# --remove-orphans here: with a shared project it removed Mongo/XMPP/PostgreSQL/
 # Redis/MinIO on a QA host.
 api_compose() {
     local uploads_dir="${DATA_DIR:-$HOME/ethora-data}/api-uploads"

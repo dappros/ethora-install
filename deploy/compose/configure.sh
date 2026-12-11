@@ -464,7 +464,10 @@ secret_keyiv SECRET_FOR_DB_ENCRYPTION
 secret_keyiv SECRET_FOR_FILES_ENCRYPTION
 secret XMPP_ADMIN_PASSWORD 24
 secret INTERNAL_REQUESTS_SECRET 32
-secret MYSQL_ROOT_PASSWORD 32
+secret POSTGRES_PASSWORD 32
+# The MySQL password of releases before PostgreSQL: kept when .env has it, for
+# the one-time copy of that database (postgres-migrate); never generated.
+[ -z "$(old MYSQL_ROOT_PASSWORD)" ] || set_new MYSQL_ROOT_PASSWORD "$(old MYSQL_ROOT_PASSWORD)"
 secret MINIO_ROOT_USER 12 ethora-
 secret MINIO_ROOT_PASSWORD 32
 # The ai module's, generated for every install so the module can be switched

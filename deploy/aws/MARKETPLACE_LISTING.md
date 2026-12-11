@@ -46,7 +46,7 @@ Partner Central; the same AWS account works for both).
     Ethora is a chat and messaging platform you run yourself. This AMI
     contains a complete Ethora Core server: the API, the web chat and admin
     panel, an XMPP server (ejabberd with the Ethora modules) and the databases
-    they need (MongoDB, MySQL, Redis, MinIO object storage), plus TLS from
+    they need (MongoDB, PostgreSQL, Redis, MinIO object storage), plus TLS from
     Let's Encrypt.
 
     First boot takes about five minutes. Open the setup page on port 8888,

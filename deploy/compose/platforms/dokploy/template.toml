@@ -21,7 +21,7 @@ xmpp_secret = "${password:32}"
 xmpp_jwt_secret = "${password:64}"
 xmpp_admin_password = "${password:24}"
 internal_requests_secret = "${password:32}"
-mysql_root_password = "${password:32}"
+postgres_password = "${password:32}"
 minio_root_user = "ethora${password:12}"
 minio_root_password = "${password:32}"
 ai_service_secret = "${password:32}"
@@ -48,7 +48,7 @@ secret_for_files_encryption = "${hash:64}:${hash:32}"
 # to uptime:8099 behind a basic-auth middleware, and api.<root>/push/ to
 # push:8098 with the prefix stripped; the calls module is not part of this
 # template, since it publishes host ports, which Dokploy templates cannot). ADMIN_EMAIL
-# is the admin login; ADMIN_PASSWORD its initial password. MYSQL_ROOT_PASSWORD
+# is the admin login; ADMIN_PASSWORD its initial password. POSTGRES_PASSWORD
 # and MINIO_ROOT_* are written into the databases on the first start and must
 # not change after it.
 env = [
@@ -68,7 +68,10 @@ env = [
   "SECRET_FOR_FILES_ENCRYPTION=${secret_for_files_encryption}",
   "XMPP_ADMIN_PASSWORD=${xmpp_admin_password}",
   "INTERNAL_REQUESTS_SECRET=${internal_requests_secret}",
-  "MYSQL_ROOT_PASSWORD=${mysql_root_password}",
+  "POSTGRES_PASSWORD=${postgres_password}",
+  # Installs from before PostgreSQL only: their MySQL root password stays in
+  # Dokploy's environment from the earlier template, for the one-time copy.
+  "MYSQL_ROOT_PASSWORD=",
   "MINIO_ROOT_USER=${minio_root_user}",
   "MINIO_ROOT_PASSWORD=${minio_root_password}",
   "AI_SERVICE_SECRET=${ai_service_secret}",
@@ -739,9 +742,11 @@ content = '''
 #   /out/config/frontend/frontend.env      <- templates/frontend.env.template
 #   /out/config/xmpp/ejabberd.yml, jwt.key <- /ethora-dist/ejabberd-prod.yml (from the xmpp image)
 #   /out/config/caddy/Caddyfile            <- /ethora/Caddyfile
-#   /out/config/mysql, /out/config/minio   <- the database credentials, as *_FILE secrets
+#   /out/config/postgres, /out/config/minio <- the database credentials, as *_FILE secrets
 #   /out/config/scripts/                   <- the bundle's scripts, which every other service runs
-#   /out/mysql-initdb/01-ejabberd.sql      <- /ethora-dist/mysql2.sql (from the xmpp image)
+#   /out/postgres-initdb/01-ejabberd.sql   <- /ethora-dist/pg.sql (from the xmpp image)
+#   /out/config/mysql/root-password        the MySQL password of releases before PostgreSQL,
+#                                          for the one-time copy of that database
 # and, with the ai module (profile `ai` in COMPOSE_PROFILES, or AI_SERVICE_ENABLED=true):
 #   /out/config/ai/ai-service.env          <- templates/ai-service.env.template
 #   /out/config/ai/docs-parse.env          <- templates/docs-parse.env.template
@@ -786,11 +791,11 @@ content = '''
 #   ETHORA_MONGO_URI, ETHORA_CHAT_DATABASE_URI   Mongo, app data and chat archive
 #   ETHORA_AI_SERVICE_MONGO_URI                  Mongo, the ai-service db (stats email reads it)
 #   ETHORA_REDIS_HOST, ETHORA_REDIS_PORT         Redis (no password: the API has none)
-#   ETHORA_MYSQL_HOST, ETHORA_MYSQL_PORT, ETHORA_MYSQL_USER
-#                                                ejabberd's SQL store; the password is
-#                                                MYSQL_ROOT_PASSWORD whatever the user
+#   ETHORA_POSTGRES_HOST, ETHORA_POSTGRES_PORT, ETHORA_POSTGRES_USER
+#                                                ejabberd's PostgreSQL; the password is
+#                                                POSTGRES_PASSWORD whatever the user
+#   ETHORA_POSTGRES_DATABASE                     default ejabberd
 #   ETHORA_MINIO_HOST, ETHORA_MINIO_PORT         S3-compatible storage over plain HTTP
-#   ETHORA_MYSQL_DATABASE                        default ejabberd_db
 #   ETHORA_XMPP_URL, ETHORA_API_URL, ETHORA_FRONTEND_URL
 #                                                http://xmpp:5280, http://api:8080,
 #                                                http://frontend:8080
@@ -808,15 +813,15 @@ content = '''
 #   ETHORA_SITE_ADDRESS    the one-origin site's Caddy address, e.g. :3000
 #                          behind a proxy that terminates TLS itself
 #   ETHORA_EXTRA_SITES     more Caddy site blocks, appended as they are
-#   API_UID, XMPP_UID, MYSQL_UID, MINIO_UID, FRONTEND_UID,
+#   API_UID, XMPP_UID, POSTGRES_UID, MYSQL_UID, MINIO_UID, FRONTEND_UID,
 #   AI_UID, AI_POSTGRES_UID, MODULE_UID, UPTIME_POSTGRES_UID, COTURN_UID
 #                          owners of the rendered files (the images' users)
 #
 # Differences from the host installer, all because the services talk over the
 # compose network instead of the host's loopback:
 #   - backend.env: MONGO_URI, CHAT_DATABASE, AI_SERVICE_MONGO_URI, REDIS_HOST, MINIO_HOST,
-#     MAM_MYSQL_HOST and XMPP_PATH point at the compose service names
-#     (mongo, redis, minio, mysql, xmpp).
+#     MAM_PG_HOST and XMPP_PATH point at the compose service names
+#     (mongo, redis, minio, postgres, xmpp).
 #   - ejabberd.yml: the tracking / audit URLs point at http://api:8080
 #     instead of the public https://api.<root>, so ejabberd never hairpins
 #     through the proxy.
@@ -829,12 +834,13 @@ SCRIPTS_SRC="$(cd "$(dirname "$0")" && pwd)"
 DIST="${XMPP_DIST_DIR:-/ethora-dist}"
 OUT="${CONFIG_OUT_DIR:-/out/config}"
 SECRETS_DIR="${SECRETS_DIR:-/out/secrets}"
-MYSQL_INITDB="${MYSQL_INITDB_DIR:-/out/mysql-initdb}"
+POSTGRES_INITDB="${POSTGRES_INITDB_DIR:-/out/postgres-initdb}"
 # Numeric owners of the consumers (the stock images' users). Rendering as
 # root, each file is handed to the one container user that reads it.
 API_UID="${API_UID:-1000}"          # ethora-api: node
 XMPP_UID="${XMPP_UID:-9000}"        # ethora-xmpp: ejabberd
-MYSQL_UID="${MYSQL_UID:-999}"       # mysql: mysql
+POSTGRES_UID="${POSTGRES_UID:-999}" # pgvector/pgvector: postgres
+MYSQL_UID="${MYSQL_UID:-999}"       # mysql: mysql (releases before PostgreSQL)
 MINIO_UID="${MINIO_UID:-0}"         # minio: root
 FRONTEND_UID="${FRONTEND_UID:-0}"   # ethora-frontend: root
 AI_UID="${AI_UID:-1000}"            # ethora-ai: node
@@ -884,7 +890,10 @@ secret SECRET_FOR_DB_ENCRYPTION keyiv
 secret SECRET_FOR_FILES_ENCRYPTION keyiv
 secret XMPP_ADMIN_PASSWORD 24
 secret INTERNAL_REQUESTS_SECRET 32
-secret MYSQL_ROOT_PASSWORD 32
+secret POSTGRES_PASSWORD 32
+# The MySQL password of releases before PostgreSQL: kept from the secrets
+# volume for the one-time copy of that database, never generated anew.
+MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-$(stored MYSQL_ROOT_PASSWORD || true)}"
 secret MINIO_ROOT_USER 12 ethora-
 secret MINIO_ROOT_PASSWORD 32
 # The ai module's (generated for every install, so switching it on later
@@ -963,9 +972,9 @@ export MONGO_PORT=27017
 export MONGO_DB="${MONGO_DB:-ethora_prod}"
 # Internal endpoints (see the header).
 ETHORA_REDIS_HOST="${ETHORA_REDIS_HOST:-redis}"
-ETHORA_MYSQL_HOST="${ETHORA_MYSQL_HOST:-mysql}"
-ETHORA_MYSQL_USER="${ETHORA_MYSQL_USER:-root}"
-ETHORA_MYSQL_DATABASE="${ETHORA_MYSQL_DATABASE:-ejabberd_db}"
+ETHORA_POSTGRES_HOST="${ETHORA_POSTGRES_HOST:-postgres}"
+ETHORA_POSTGRES_USER="${ETHORA_POSTGRES_USER:-ejabberd}"
+ETHORA_POSTGRES_DATABASE="${ETHORA_POSTGRES_DATABASE:-ejabberd}"
 ETHORA_MINIO_HOST="${ETHORA_MINIO_HOST:-minio}"
 ETHORA_XMPP_URL="${ETHORA_XMPP_URL:-http://xmpp:5280}"
 ETHORA_API_URL="${ETHORA_API_URL:-http://api:8080}"
@@ -979,7 +988,7 @@ ETHORA_MCP_URL="${ETHORA_MCP_URL:-http://mcp:3030}"
 ETHORA_UPTIME_URL="${ETHORA_UPTIME_URL:-http://uptime:8099}"
 ETHORA_LIVEKIT_URL="${ETHORA_LIVEKIT_URL:-http://livekit:7880}"
 export REDIS_PORT="${ETHORA_REDIS_PORT:-6379}"
-export MYSQL_PORT="${ETHORA_MYSQL_PORT:-3306}"
+export POSTGRES_PORT="${ETHORA_POSTGRES_PORT:-5432}"
 MINIO_PORT="${ETHORA_MINIO_PORT:-9000}"
 export PUSH_PORT="${PUSH_PORT:-8098}"
 export AI_SERVICE_PORT="${AI_SERVICE_PORT:-8013}"
@@ -1243,9 +1252,9 @@ set_env_line "$stage/api/backend.env" MONGO_URI "${ETHORA_MONGO_URI:-mongodb://m
 set_env_line "$stage/api/backend.env" CHAT_DATABASE "${ETHORA_CHAT_DATABASE_URI:-mongodb://mongo:27017/chat_archive?directConnection=true}"
 set_env_line "$stage/api/backend.env" AI_SERVICE_MONGO_URI "${ETHORA_AI_SERVICE_MONGO_URI:-mongodb://mongo:27017/aiservice?directConnection=true}"
 set_env_line "$stage/api/backend.env" REDIS_HOST "$ETHORA_REDIS_HOST"
-set_env_line "$stage/api/backend.env" MAM_MYSQL_HOST "$ETHORA_MYSQL_HOST"
-set_env_line "$stage/api/backend.env" MAM_MYSQL_USER "$ETHORA_MYSQL_USER"
-set_env_line "$stage/api/backend.env" MAM_MYSQL_DATABASE "$ETHORA_MYSQL_DATABASE"
+set_env_line "$stage/api/backend.env" MAM_PG_HOST "$ETHORA_POSTGRES_HOST"
+set_env_line "$stage/api/backend.env" MAM_PG_USER "$ETHORA_POSTGRES_USER"
+set_env_line "$stage/api/backend.env" MAM_PG_DATABASE "$ETHORA_POSTGRES_DATABASE"
 set_env_line "$stage/api/backend.env" MINIO_HOST "$ETHORA_MINIO_HOST"
 set_env_line "$stage/api/backend.env" MINIO_PORT "$MINIO_PORT"
 set_env_line "$stage/api/backend.env" AI_SERVICE_URL "$ETHORA_AI_SERVICE_URL"
@@ -1411,7 +1420,10 @@ admin_jid="admin@$XMPP_DOMAIN"
 esc() { printf '%s' "$1" | sed -e 's/[\\|&]/\\&/g'; }
 E_XMPP_DOMAIN="$(esc "$XMPP_DOMAIN")"
 E_ADMIN_JID="$(esc "$admin_jid")"
-E_MYSQL_ROOT_PASSWORD="$(esc "$MYSQL_ROOT_PASSWORD")"
+# ejabberd.yml is YAML: inside the double quotes of sql_password a backslash
+# or a quote has to be escaped (generated passwords never carry them).
+yaml_dq() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+E_POSTGRES_PASSWORD="$(esc "$(yaml_dq "$POSTGRES_PASSWORD")")"
 E_XMPP_SECRET="$(esc "$XMPP_SECRET")"
 E_TRACK_MEMBER_URL="$(esc "$TRACK_MEMBER_URL")"
 E_TRACK_LAST_MESSAGE_URL="$(esc "$TRACK_LAST_MESSAGE_URL")"
@@ -1431,23 +1443,20 @@ sed -i \
   -e "/^  admin:/,/^  [a-z]/ s|^[ ]*- \"[^\"]*\"|      - \"$E_ADMIN_JID\"|g" \
   -e "/^  apicommands:/,/^  [a-z]/ s|^[ ]*- \"[^\"]*\"|      - \"$E_ADMIN_JID\"|g" \
   "$cfg"
-# sql password
-sed -i "s|^sql_password:.*|sql_password: \"$E_MYSQL_ROOT_PASSWORD\"|g" "$cfg"
-# sql server, user, port: only when they differ from the template's
-# (mysql, root, 3306), so the default rendering stays the installer's.
-if [ "$ETHORA_MYSQL_HOST" != mysql ]; then
-  sed -i "s|^sql_server:.*|sql_server: \"$(esc "$ETHORA_MYSQL_HOST")\"|" "$cfg"
-fi
-if [ "$ETHORA_MYSQL_DATABASE" != ejabberd_db ]; then
-  sed -i "s|^sql_database:.*|sql_database: \"$(esc "$ETHORA_MYSQL_DATABASE")\"|" "$cfg"
-fi
-if [ "$ETHORA_MYSQL_USER" != root ]; then
-  sed -i "s|^sql_username:.*|sql_username: \"$(esc "$ETHORA_MYSQL_USER")\"|" "$cfg"
-fi
-if [ "$MYSQL_PORT" != 3306 ]; then
-  if grep -q '^sql_port:' "$cfg"; then sed -i "s|^sql_port:.*|sql_port: $MYSQL_PORT|" "$cfg"
-  else awk -v p="$MYSQL_PORT" '{ print } /^sql_server:/ { print "sql_port: " p }' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"; fi
-fi
+# sql: PostgreSQL (the template carries sql_type pgsql and the compose
+# defaults postgres / 5432 / ejabberd / ejabberd; every key is written so a
+# template from before the move would be converted too).
+sql_key() { # sql_key NAME VALUE: replace the top-level line, or add it after sql_type
+  if grep -q "^$1:" "$cfg"; then sed -i "s|^$1:.*|$1: $2|" "$cfg"
+  else awk -v l="$1: $2" '{ print } /^sql_type:/ { print l }' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"; fi
+}
+grep -q '^sql_type:' "$cfg" || printf '\nsql_type: pgsql\n' >> "$cfg"
+sql_key sql_type pgsql
+sql_key sql_server "\"$(esc "$ETHORA_POSTGRES_HOST")\""
+sql_key sql_port "$POSTGRES_PORT"
+sql_key sql_database "\"$(esc "$ETHORA_POSTGRES_DATABASE")\""
+sql_key sql_username "\"$(esc "$ETHORA_POSTGRES_USER")\""
+sql_key sql_password "\"$E_POSTGRES_PASSWORD\""
 # tracking modules
 sed -i \
   -e "/^  mod_track_member:/,/^  [a-z_]/ s|^[ ]*url:.*|    url: \"$E_TRACK_MEMBER_URL\"|g" \
@@ -1558,9 +1567,12 @@ printf '\n# Redis for the event stream to the backend (ethora_callback).\nredis_
 # xmpp-start.sh registers admin@<xmpp host> with this password.
 printf '%s\n' "$XMPP_ADMIN_PASSWORD" > "$stage/xmpp/admin-password"
 
-# Database credentials for the images' *_FILE variables.
-mkdir -p "$stage/mysql" "$stage/minio"
-printf '%s' "$MYSQL_ROOT_PASSWORD" > "$stage/mysql/root-password"
+# Database credentials for the images' *_FILE variables. The MySQL one only
+# exists on an install that ran releases before PostgreSQL (the one-time copy
+# of that database reads it).
+mkdir -p "$stage/postgres" "$stage/mysql" "$stage/minio"
+printf '%s' "$POSTGRES_PASSWORD" > "$stage/postgres/password"
+[ -z "$MYSQL_ROOT_PASSWORD" ] || printf '%s' "$MYSQL_ROOT_PASSWORD" > "$stage/mysql/root-password"
 printf '%s' "$MINIO_ROOT_USER" > "$stage/minio/root-user"
 printf '%s' "$MINIO_ROOT_PASSWORD" > "$stage/minio/root-password"
 
@@ -1647,10 +1659,10 @@ cp "$SCRIPTS_SRC"/*.sh "$SCRIPTS_SRC"/*.js "$stage/scripts/"
 # ------------------------------------------------------------ install --
 # Hand each directory to the one container user that reads it; secrets stay
 # unreadable to the others. Then swap the whole tree in.
-chmod 700 "$stage/api" "$stage/frontend" "$stage/xmpp" "$stage/mysql" "$stage/minio" "$stage/ai" "$stage/ai-postgres" \
+chmod 700 "$stage/api" "$stage/frontend" "$stage/xmpp" "$stage/postgres" "$stage/mysql" "$stage/minio" "$stage/ai" "$stage/ai-postgres" \
   "$stage/push" "$stage/playground" "$stage/mcp" "$stage/uptime" "$stage/uptime-db" "$stage/livekit" "$stage/coturn"
-chmod 600 "$stage"/api/* "$stage"/frontend/* "$stage"/xmpp/* "$stage"/mysql/* "$stage"/minio/*
-for f in "$stage"/ai/* "$stage"/ai-postgres/* "$stage"/push/* "$stage"/playground/* "$stage"/mcp/* "$stage"/uptime/* "$stage"/uptime-db/* "$stage"/livekit/* "$stage"/coturn/*; do [ -f "$f" ] && chmod 600 "$f"; done
+chmod 600 "$stage"/api/* "$stage"/frontend/* "$stage"/xmpp/* "$stage"/postgres/* "$stage"/minio/*
+for f in "$stage"/mysql/* "$stage"/ai/* "$stage"/ai-postgres/* "$stage"/push/* "$stage"/playground/* "$stage"/mcp/* "$stage"/uptime/* "$stage"/uptime-db/* "$stage"/livekit/* "$stage"/coturn/*; do [ -f "$f" ] && chmod 600 "$f"; done
 # Neither secret nor per-service: readable by every container (the widget's
 # env names public URLs only).
 chmod 755 "$stage/caddy" "$stage/scripts" "$stage/widget"
@@ -1661,6 +1673,7 @@ own() { chown -R "$1" "$2" 2>/dev/null || [ "$(id -u)" != 0 ] || die "chown $1 $
 own "$API_UID:$API_UID" "$stage/api"
 own "$FRONTEND_UID:$FRONTEND_UID" "$stage/frontend"
 own "$XMPP_UID:$XMPP_UID" "$stage/xmpp"
+own "$POSTGRES_UID:$POSTGRES_UID" "$stage/postgres"
 own "$MYSQL_UID:$MYSQL_UID" "$stage/mysql"
 own "$MINIO_UID:$MINIO_UID" "$stage/minio"
 own 0:0 "$stage/caddy"
@@ -1681,7 +1694,7 @@ mkdir -p "$OUT"
 if [ ! -d "$OUT/base-app" ]; then
   mkdir -p "$OUT/base-app" && chmod 700 "$OUT/base-app" && own "$API_UID:$API_UID" "$OUT/base-app"
 fi
-for d in api frontend xmpp mysql minio caddy scripts ai ai-postgres widget push playground mcp uptime uptime-db livekit coturn; do
+for d in api frontend xmpp postgres mysql minio caddy scripts ai ai-postgres widget push playground mcp uptime uptime-db livekit coturn; do
   rm -rf "$OUT/$d.new"
   cp -a "$stage/$d" "$OUT/$d.new"
   rm -rf "$OUT/$d"
@@ -1691,10 +1704,11 @@ done
 rm -rf "$OUT/centrifugo"
 chmod 755 "$OUT"
 
-# MySQL runs this only when its data directory is empty (first start).
-mkdir -p "$MYSQL_INITDB"
-cp "$DIST/mysql2.sql" "$MYSQL_INITDB/01-ejabberd.sql"
-chmod 644 "$MYSQL_INITDB/01-ejabberd.sql"
+# PostgreSQL runs this only when its data directory is empty (first start);
+# the copy of an older MySQL database loads it again before a retry.
+mkdir -p "$POSTGRES_INITDB"
+cp "$DIST/pg.sql" "$POSTGRES_INITDB/01-ejabberd.sql"
+chmod 644 "$POSTGRES_INITDB/01-ejabberd.sql"
 
 if [ -n "$PUBLIC_URL" ]; then
   log "rendered for one origin $PUBLIC_URL (xmpp domain $XMPP_DOMAIN, base app slug $BASE_APP_DOMAIN_NAME)"
@@ -2070,6 +2084,308 @@ esac
 '''
 
 [[config.mounts]]
+filePath = "/scripts/migrate-ejabberd-mysql-to-postgres.sh"
+content = '''
+#!/usr/bin/env bash
+# Ethora.com platform, copyright: Dappros Ltd (c) 2026, all rights reserved
+#
+# migrate-ejabberd-mysql-to-postgres.sh - copy ejabberd's database from the
+# MySQL server earlier releases ran into the PostgreSQL server this release
+# runs. Once per install: the host installer's update.sh runs it when it finds
+# MySQL data and a PostgreSQL not yet marked as migrated; the compose bundle and
+# the Helm chart run it on every start as the postgres-migrate one-shot (local
+# mode, from the ethora-compose-init image), which ends at once afterwards.
+#
+# How: xmpp is stopped (the copy is the only downtime), then every table of
+# the PostgreSQL schema that MySQL also has is streamed, table by table:
+#   mysql --batch --raw  SELECT <columns, escaped for COPY>  |  psql \copy FROM stdin
+# The column list of a table is the intersection of both schemas (ejabberd's
+# MySQL schema grew apart from the PostgreSQL one over the years): a column
+# MySQL never had gets its PostgreSQL default, or a constant from
+# REQUIRED_DEFAULTS when it has none. Sequences are set past the copied
+# maximums and the row count of every table is compared before the result is
+# accepted. Runtime tables (sessions, routes, online rooms, BOSH, proxy65) and
+# schema_version are not copied: ejabberd rebuilds them.
+#
+# The MySQL data is only read, so a rollback to the previous release runs on
+# it untouched. A failed or interrupted copy leaves PostgreSQL unmarked: the
+# next run drops its schema, loads pg.sql again and copies again. Success is
+# recorded in PostgreSQL itself (table ethora_migrations), so no marker on
+# disk can go out of step with the data.
+#
+# Reaching the two servers:
+#   --compose-file FILE   host installer: docker compose -f FILE, services
+#                         mysql (profile mysql-migration) and postgres
+#   --compose-dir DIR     compose bundle: docker compose run in DIR
+#   (neither)             local mode: mysql (or mariadb) and psql on PATH,
+#                         connection settings from the clients' environment
+#                         (MYSQL_HOST, MYSQL_TCP_PORT, MYSQL_PWD; PGHOST, PGPORT,
+#                         PGUSER, PGPASSWORD, PGDATABASE); xmpp must not run;
+#                         TLS to MySQL is off (same network; MariaDB's client
+#                         would refuse MySQL's self-signed certificate)
+# In the compose modes the script also starts mysql, stops xmpp, and removes
+# the mysql container when done; the caller brings xmpp back (compose up).
+#
+# Options:
+#   --mysql-data DIR      nothing to do unless DIR holds the MySQL database (the
+#                         server's data directory, or the volume mounted read-only)
+#   --mysql-volume NAME   compose-dir mode: nothing to do unless the volume exists
+#   --mysql-user USER     MySQL user (default root)
+#   --mysql-db NAME       MySQL database (default ejabberd_db)
+#   --pg-user / --pg-db   PostgreSQL role and database (default ejabberd, both)
+#   --schema FILE         pg.sql, loaded again before a retry; default in the
+#                         compose modes: /docker-entrypoint-initdb.d/01-ejabberd.sql
+#                         inside the postgres container
+#   --force               copy again although PostgreSQL is marked as migrated
+#                         (after a rollback that wrote to MySQL for a while)
+#   --keep-mysql          leave the mysql container as it is afterwards
+#   --dry-run             report what would be copied, change nothing
+#
+# Exit codes: 0 done or nothing to do, 1 failed (xmpp left stopped in the
+# compose modes: run update.sh again, or roll back), 2 usage.
+set -uo pipefail
+
+MODE=local; COMPOSE_FILE=""; COMPOSE_DIR=""
+MYSQL_DATA=""; MYSQL_VOLUME=""; MYSQL_USER=root; MYSQL_DB=ejabberd_db
+MYSQL_SERVICE=mysql; PG_SERVICE=postgres; PG_USER=ejabberd; PG_DB=ejabberd
+SCHEMA=""; FORCE=false; KEEP_MYSQL=false; DRY_RUN=false
+MARKER=mysql_to_postgres
+# Tables ejabberd fills at run time, and the two bookkeeping tables.
+SKIP_TABLES="sm route bosh proxy65 muc_online_room muc_online_users schema_version ethora_migrations"
+# PostgreSQL NOT NULL columns without a default that ejabberd's MySQL schema
+# never had: 0 = plain (SCRAM or password) account, false = subscription not
+# pre-approved; the values ejabberd itself writes for every row.
+REQUIRED_DEFAULTS="users.type=0 rosterusers.approved=false"
+# Parents of foreign keys go first; the rest in name order.
+FIRST_TABLES="pubsub_node privacy_list"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --compose-file) MODE=compose-file; COMPOSE_FILE="$2"; shift 2 ;;
+    --compose-dir) MODE=compose-dir; COMPOSE_DIR="$2"; shift 2 ;;
+    --mysql-data) MYSQL_DATA="$2"; shift 2 ;;
+    --mysql-volume) MYSQL_VOLUME="$2"; shift 2 ;;
+    --mysql-user) MYSQL_USER="$2"; shift 2 ;;
+    --mysql-db) MYSQL_DB="$2"; shift 2 ;;
+    --pg-user) PG_USER="$2"; shift 2 ;;
+    --pg-db) PG_DB="$2"; shift 2 ;;
+    --schema) SCHEMA="$2"; shift 2 ;;
+    --force) FORCE=true; shift ;;
+    --keep-mysql) KEEP_MYSQL=true; shift ;;
+    --dry-run) DRY_RUN=true; shift ;;
+    -h|--help) sed -n '3,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "[migrate-sql] unknown option: $1 (see --help)" >&2; exit 2 ;;
+  esac
+done
+[ "$MODE" = local ] && [ -z "$SCHEMA" ] && [ "$DRY_RUN" = false ] && SCHEMA=""
+[ "$MODE" = local ] || SCHEMA="${SCHEMA:-/docker-entrypoint-initdb.d/01-ejabberd.sql}"
+
+log()  { echo "[migrate-sql] $(date -u +%H:%M:%S) $*"; }
+warn() { echo "[migrate-sql] [WARN] $*" >&2; }
+die()  { echo "[migrate-sql] [ERROR] $*" >&2; exit 1; }
+
+compose() {
+  case "$MODE" in
+    compose-file)
+      if docker compose version >/dev/null 2>&1; then docker compose -f "$COMPOSE_FILE" "$@"
+      else docker-compose -f "$COMPOSE_FILE" "$@"; fi ;;
+    compose-dir) (cd "$COMPOSE_DIR" && docker compose "$@") ;;
+    *) die "compose() called in local mode" ;;
+  esac
+}
+
+# mysql_q <sql>: tab separated rows, no header, no client-side escaping (the
+# SELECTs below escape for COPY themselves). The password never leaves the
+# mysql container: the client reads it from the container's own environment
+# (MYSQL_ROOT_PASSWORD on a host install, MYSQL_ROOT_PASSWORD_FILE in the bundle).
+MYSQL_BIN="${MYSQL_BIN:-$(command -v mariadb || command -v mysql || echo mysql)}"
+# MariaDB's client (11.4 and later) verifies the server certificate by default
+# and MySQL's self-signed one fails that; the copy runs on the stack's own
+# network, so TLS is left out (MySQL's own client spells that --ssl-mode).
+case "$("$MYSQL_BIN" --version 2>/dev/null)" in
+  *MariaDB*) MYSQL_SSL_OPT=--skip-ssl ;;
+  *) MYSQL_SSL_OPT=--ssl-mode=DISABLED ;;
+esac
+mysql_q() {
+  case "$MODE" in
+    local) "$MYSQL_BIN" $MYSQL_SSL_OPT --batch --raw --skip-column-names --default-character-set=utf8mb4 -u"$MYSQL_USER" "$MYSQL_DB" -e "$1" ;;
+    *) compose exec -T "$MYSQL_SERVICE" sh -c 'MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-$(cat "${MYSQL_ROOT_PASSWORD_FILE:-/dev/null}" 2>/dev/null)}" exec mysql --batch --raw --skip-column-names --default-character-set=utf8mb4 -u"$0" "$1" -e "$2"' "$MYSQL_USER" "$MYSQL_DB" "$1" ;;
+  esac
+}
+# psql_c <psql args>: quiet, tuples only, tab separated, stops at the first
+# error. Inside the postgres container the local connection needs no password.
+psql_c() {
+  case "$MODE" in
+    local) psql -v ON_ERROR_STOP=1 -qAt -F "$(printf '\t')" "$@" ;;
+    *) compose exec -T "$PG_SERVICE" psql -v ON_ERROR_STOP=1 -qAt -F "$(printf '\t')" -U "$PG_USER" -d "$PG_DB" "$@" ;;
+  esac
+}
+
+in_list() { local x="$1" e; shift; for e in "$@"; do [ "$e" = "$x" ] && return 0; done; return 1; }
+has_data() { [ -d "$1" ] && [ -n "$(ls -A "$1" 2>/dev/null | head -1)" ]; }
+pg_has_table() { [ "$(psql_c -c "SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename='$1'" 2>/dev/null)" = 1 ]; }
+is_marked() { pg_has_table ethora_migrations && [ "$(psql_c -c "SELECT 1 FROM ethora_migrations WHERE name='$MARKER'")" = 1 ]; }
+mark_done() {
+  psql_c -c "CREATE TABLE IF NOT EXISTS ethora_migrations (name text PRIMARY KEY, finished_at timestamptz NOT NULL DEFAULT now(), details text)" >/dev/null || return 1
+  psql_c -c "INSERT INTO ethora_migrations (name, details) VALUES ('$MARKER', '$(printf '%s' "$1" | sed "s/'/''/g")') ON CONFLICT (name) DO UPDATE SET finished_at = now(), details = EXCLUDED.details" >/dev/null
+}
+mysql_container_exists() { [ "$MODE" != local ] && [ -n "$(compose --profile mysql-migration ps -aq "$MYSQL_SERVICE" 2>/dev/null)" ]; }
+remove_mysql() {
+  [ "$MODE" = local ] && return 0
+  [ "$KEEP_MYSQL" = true ] && { log "mysql container kept (--keep-mysql)"; return 0; }
+  mysql_container_exists || return 0
+  log "stopping and removing the mysql container (its data directory stays)"
+  compose --profile mysql-migration stop "$MYSQL_SERVICE" >/dev/null 2>&1 || true
+  compose --profile mysql-migration rm -f "$MYSQL_SERVICE" >/dev/null 2>&1 || true
+}
+
+# ---------------------------------------------------------- is there work --
+psql_c -c 'SELECT 1' >/dev/null 2>&1 || die "PostgreSQL is not answering (mode $MODE); start it first"
+if is_marked && [ "$FORCE" != true ]; then
+  log "already done: $(psql_c -c "SELECT 'finished ' || to_char(finished_at, 'YYYY-MM-DD HH24:MI') || ' UTC, ' || coalesce(details, '') FROM ethora_migrations WHERE name='$MARKER'")"
+  remove_mysql
+  exit 0
+fi
+if [ -n "$MYSQL_DATA" ]; then
+  if ! has_data "$MYSQL_DATA"; then log "no MySQL data at $MYSQL_DATA: nothing to migrate"; exit 0; fi
+  if [ ! -d "$MYSQL_DATA/$MYSQL_DB" ]; then log "MySQL data at $MYSQL_DATA holds no database $MYSQL_DB: nothing to migrate"; exit 0; fi
+fi
+if [ "$MODE" = compose-dir ] && [ -n "$MYSQL_VOLUME" ] && ! docker volume inspect "$MYSQL_VOLUME" >/dev/null 2>&1; then
+  log "no docker volume $MYSQL_VOLUME: nothing to migrate"; exit 0
+fi
+
+# ------------------------------------------------------------- the servers --
+if [ "$MODE" != local ]; then
+  log "starting the mysql container (profile mysql-migration)"
+  compose --profile mysql-migration up -d --no-deps "$MYSQL_SERVICE" >/dev/null 2>&1 || die "the mysql container did not start (docker compose --profile mysql-migration logs $MYSQL_SERVICE)"
+fi
+for _ in $(seq 1 90); do mysql_q 'SELECT 1' >/dev/null 2>&1 && break; sleep 2; done
+mysql_q 'SELECT 1' >/dev/null 2>&1 || die "MySQL is not answering after 180 s (user $MYSQL_USER, database $MYSQL_DB${MYSQL_HOST:+, host $MYSQL_HOST})"
+mysql_tables="$(mysql_q "SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE' ORDER BY 1")" || die "cannot list the MySQL tables"
+in_list users $mysql_tables || die "MySQL database $MYSQL_DB has no users table: not an ejabberd database"
+pg_has_table users || [ "$DRY_RUN" = true ] || log "PostgreSQL has no ejabberd schema yet; pg.sql is loaded below"
+
+# ------------------------------------------------------------------- plan --
+BS="CHAR(92 USING utf8mb4)"               # a backslash
+NULLMARK="CONCAT($BS,'N')"                # COPY's null, \N
+# column_expr <column> <mysql type>: the column as COPY text format wants it.
+# NUL bytes are dropped (PostgreSQL text cannot hold them; XML never does),
+# backslash, newline, carriage return and tab are escaped, NULL becomes \N.
+# Binary columns go as hex (bytea's \x form, doubled for COPY).
+column_expr() {
+  case "$2" in
+    blob|tinyblob|mediumblob|longblob|binary|varbinary) printf 'IFNULL(CONCAT(%s,%s,%s,HEX(`%s`)),%s)' "$BS" "$BS" "'x'" "$1" "$NULLMARK" ;;
+    *) printf "IFNULL(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(CONVERT(\`%s\` USING utf8mb4),CHAR(0 USING utf8mb4),''),%s,CONCAT(%s,%s)),CHAR(10 USING utf8mb4),CONCAT(%s,'n')),CHAR(13 USING utf8mb4),CONCAT(%s,'r')),CHAR(9 USING utf8mb4),CONCAT(%s,'t')),%s)" \
+         "$1" "$BS" "$BS" "$BS" "$BS" "$BS" "$BS" "$NULLMARK" ;;
+  esac
+}
+required_default() { local k="$1.$2" e; for e in $REQUIRED_DEFAULTS; do [ "${e%%=*}" = "$k" ] && { printf '%s' "${e#*=}"; return 0; }; done; return 1; }
+
+# plan_table <table>: sets COLS (PostgreSQL column list) and EXPRS (MySQL
+# select list) for the columns both sides have, plus the required constants.
+plan_table() {
+  local t="$1" mcols pcols col nullable def dtype mtype expr n=0
+  COLS=""; EXPRS=""
+  mcols="$(mysql_q "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='$t'")" || return 1
+  # '-' stands for "no default": an empty field would vanish between two tabs
+  # (read collapses runs of whitespace separators) and shift the type into it.
+  pcols="$(psql_c -c "SELECT column_name, is_nullable, coalesce(column_default, '-'), data_type FROM information_schema.columns WHERE table_schema='public' AND table_name='$t' ORDER BY ordinal_position")" || return 1
+  while IFS="$(printf '\t')" read -r col nullable def dtype; do
+    [ -n "$col" ] || continue
+    [ "$def" != '-' ] || def=""
+    mtype="$(printf '%s\n' "$mcols" | awk -F'\t' -v c="$col" '$1==c{print $2}')"
+    if [ -n "$mtype" ]; then
+      expr="$(column_expr "$col" "$mtype")"
+    elif [ "$nullable" = YES ] || [ -n "$def" ]; then
+      continue
+    else
+      expr="'$(required_default "$t" "$col")'" || { warn "$t.$col: NOT NULL without a default in PostgreSQL and absent in MySQL; no value known"; return 1; }
+    fi
+    COLS="${COLS:+$COLS, }\"$col\""; EXPRS="${EXPRS:+$EXPRS, }$expr"; n=$((n+1))
+  done <<< "$pcols"
+  [ "$n" -gt 0 ]
+}
+
+pg_tables="$(psql_c -c "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY 1")"
+if [ -z "$pg_tables" ]; then
+  # Nothing loaded yet (an empty data directory the init script never saw):
+  # the plan needs the target schema, which only the copy step loads.
+  [ "$DRY_RUN" = true ] && die "PostgreSQL has no schema to plan against; load pg.sql first"
+fi
+order=""; rest=""
+for t in $FIRST_TABLES; do in_list "$t" $pg_tables && order="$order $t"; done
+for t in $pg_tables; do in_list "$t" $FIRST_TABLES $SKIP_TABLES && continue; rest="$rest $t"; done
+TABLES="$order $rest"
+for t in $mysql_tables; do
+  in_list "$t" $pg_tables $SKIP_TABLES && continue
+  warn "MySQL table $t ($(mysql_q "SELECT COUNT(*) FROM \`$t\`") rows) has no PostgreSQL counterpart; not copied"
+done
+
+if [ "$DRY_RUN" = true ]; then
+  log "dry run: tables and columns that would be copied"
+  for t in $TABLES; do
+    in_list "$t" $mysql_tables || { echo "  $t: only in PostgreSQL (stays empty)"; continue; }
+    plan_table "$t" || { echo "  $t: cannot be planned"; continue; }
+    printf '  %-24s %10s rows  %s\n' "$t" "$(mysql_q "SELECT COUNT(*) FROM \`$t\`")" "$(printf '%s' "$COLS" | tr -d '"')"
+  done
+  is_marked && echo "  (PostgreSQL is marked as migrated; a real run needs --force)"
+  [ "$MODE" = local ] || [ "$KEEP_MYSQL" = true ] || { compose --profile mysql-migration stop "$MYSQL_SERVICE" >/dev/null 2>&1 || true; }
+  exit 0
+fi
+
+# ------------------------------------------------------------------- copy --
+if [ "$MODE" != local ]; then
+  log "stopping xmpp for the copy"
+  compose stop xmpp >/dev/null 2>&1 || warn "could not stop xmpp (not running?)"
+fi
+
+pg_rows=0
+if pg_has_table users; then
+  pg_rows="$(psql_c -c "SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM archive) + (SELECT count(*) FROM muc_room)")"
+fi
+if ! pg_has_table users || [ "${pg_rows:-0}" -gt 0 ] || [ "$FORCE" = true ]; then
+  [ -n "$SCHEMA" ] || die "PostgreSQL holds data from an earlier attempt (or --force); loading the schema again needs --schema <pg.sql>"
+  if pg_has_table users; then log "PostgreSQL holds $pg_rows rows from an earlier attempt: dropping the schema, loading $SCHEMA again"; else log "loading $SCHEMA"; fi
+  psql_c -c "SET client_min_messages TO WARNING; DROP SCHEMA public CASCADE; CREATE SCHEMA public;" >/dev/null || die "could not reset the PostgreSQL schema"
+  case "$MODE" in
+    local) psql_c -f "$SCHEMA" >/dev/null ;;
+    *) compose exec -T "$PG_SERVICE" psql -v ON_ERROR_STOP=1 -q -U "$PG_USER" -d "$PG_DB" -f "$SCHEMA" >/dev/null ;;
+  esac || die "loading $SCHEMA failed"
+  pg_tables="$(psql_c -c "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY 1")"
+  order=""; rest=""
+  for t in $FIRST_TABLES; do in_list "$t" $pg_tables && order="$order $t"; done
+  for t in $pg_tables; do in_list "$t" $FIRST_TABLES $SKIP_TABLES && continue; rest="$rest $t"; done
+  TABLES="$order $rest"
+fi
+
+started=$(date +%s); total=0; copied=0; summary=""
+for t in $TABLES; do
+  in_list "$t" $mysql_tables || continue
+  plan_table "$t" || die "cannot plan table $t (see above)"
+  want="$(mysql_q "SELECT COUNT(*) FROM \`$t\`")" || die "cannot count MySQL table $t"
+  if [ "$want" = 0 ]; then summary="$summary$(printf '  %-24s %10s rows\n' "$t" 0)"$'\n'; continue; fi
+  mysql_q "SET time_zone='+00:00'; SELECT $EXPRS FROM \`$t\`" | psql_c -c "\\copy \"$t\" ($COLS) FROM pstdin"
+  rc=("${PIPESTATUS[@]}")
+  [ "${rc[0]}" = 0 ] && [ "${rc[1]}" = 0 ] || die "copying $t failed (mysql exit ${rc[0]}, psql exit ${rc[1]})"
+  got="$(psql_c -c "SELECT count(*) FROM \"$t\"")"
+  [ "$got" = "$want" ] || die "$t: MySQL has $want rows, PostgreSQL got $got"
+  total=$((total + got)); copied=$((copied + 1))
+  summary="$summary$(printf '  %-24s %10s rows\n' "$t" "$got")"$'\n'
+done
+
+# Sequences past the copied ids, statistics for the planner.
+psql_c -c "SELECT format('SELECT setval(%L, coalesce((SELECT max(%I) FROM %I), 0) + 1, false);', pg_get_serial_sequence(table_name, column_name), column_name, table_name) FROM information_schema.columns WHERE table_schema='public' AND column_default LIKE 'nextval(%'" \
+  | psql_c >/dev/null || die "setting the sequences failed"
+psql_c -c "ANALYZE" >/dev/null || warn "ANALYZE failed (harmless)"
+
+details="$copied tables, $total rows, $(( $(date +%s) - started )) s, from $MYSQL_DB"
+mark_done "$details" || die "copied, but the marker row could not be written"
+log "done: $details"
+printf '%s' "$summary"
+remove_mysql
+'''
+
+[[config.mounts]]
 filePath = "/templates/backend.env.template"
 content = '''
 # NODE.JS CORE APP SETTINGS
@@ -2206,17 +2522,17 @@ AI_SERVICE_MONGO_URI=mongodb://localhost:{{MONGO_PORT}}/aiservice?directConnecti
 REDIS_HOST=localhost
 REDIS_PORT={{REDIS_PORT}}
 
-# Read-only access to ejabberd's mod_mam archive table in MySQL. The admin
-# "AI Widget conversation" viewer queries it to render the message history
-# of a widget MUC room. Without these set, the viewer surfaces
+# Read-only access to ejabberd's mod_mam archive table in PostgreSQL. The
+# admin "AI Widget conversation" viewer queries it to render the message
+# history of a widget MUC room. Without these set, the viewer surfaces
 # "Message history is not available on this deployment". The credentials
-# below match the same MySQL container ejabberd writes the archive to
-# (deploy-mysql-1, root user, database ejabberd_db).
-MAM_MYSQL_HOST=localhost
-MAM_MYSQL_PORT={{MYSQL_PORT}}
-MAM_MYSQL_USER=root
-MAM_MYSQL_PASSWORD={{MYSQL_ROOT_PASSWORD}}
-MAM_MYSQL_DATABASE=ejabberd_db
+# below are the same PostgreSQL ejabberd writes the archive to
+# (deploy-postgres-1, role ejabberd, database ejabberd).
+MAM_PG_HOST=localhost
+MAM_PG_PORT={{POSTGRES_PORT}}
+MAM_PG_USER=ejabberd
+MAM_PG_PASSWORD={{POSTGRES_PASSWORD}}
+MAM_PG_DATABASE=ejabberd
 
 # BLOCKHAIN AND GAMIFICATION SETTINGS
 BLOCKCHAIN_ENABLED={{BLOCKCHAIN_ENABLED}}

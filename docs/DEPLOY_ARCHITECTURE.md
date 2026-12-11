@@ -130,7 +130,7 @@ flowchart TB
   subgraph Data["Data and infrastructure"]
     Mongo["MongoDB"]
     Redis["Redis"]
-    SQL["MySQL or Postgres<br/>XMPP data"]
+    SQL["PostgreSQL<br/>XMPP data"]
   end
 
   Nginx -->|api| API
@@ -193,7 +193,7 @@ flowchart TB
 ┌─────────────────────────────────────────────────────────┐
 │              Docker Services (docker-compose)           │
 │  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐│
-│  │ MongoDB  │  │  Redis   │  │  MinIO   │ │  MySQL   ││
+│  │ MongoDB  │  │  Redis   │  │  MinIO   │ │ Postgres ││
 │  │ Port     │  │ Port     │  │ Port     │ │ Port     ││
 │  │ 27017    │  │ 6379     │  │ 9000     │ │ 3306     ││
 │  └──────────┘  └──────────┘  └──────────┘  └──────────┘│

@@ -42,7 +42,8 @@ are not exposed; clients connect over `wss://<app domain>/ws`.
 | Where              | What                                                   |
 |--------------------|--------------------------------------------------------|
 | MongoDB addon      | app data and the chat archive (one database)           |
-| MySQL addon        | ejabberd (schema loaded on first start)                |
+| PostgreSQL addon   | ejabberd (schema loaded on first start)                |
+| MySQL addon        | this version only: the data of versions before PostgreSQL, copied into the PostgreSQL addon on the first start |
 | Redis addon        | cache and queues (no password: the API has none)       |
 | `/app/data/minio`  | uploaded files                                         |
 | `/app/data/ejabberd` | ejabberd's Mnesia database and HTTP uploads          |

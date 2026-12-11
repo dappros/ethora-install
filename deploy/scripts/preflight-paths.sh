@@ -9,7 +9,7 @@
 # Three directories, each with one job:
 #   SRC_DIR    - the git distribution this runs from. Disposable, overwritten.
 #   TARGET_DIR - the live install (code + rendered config). Default $HOME/ethora.
-#   DATA_DIR   - ALL persistent data (mongo/minio/mysql/redis), independent of
+#   DATA_DIR   - ALL persistent data (mongo/minio/postgres/redis), independent of
 #                both trees. Default $HOME/ethora-data.
 #
 # Hard rules (each is a refuse-and-exit, no guessing):
@@ -19,7 +19,7 @@
 #      -> stop; the operator migrates explicitly (never silently adopt a copy).
 #
 # Inputs (env or .deploy.env): SRC_DIR/SOURCE_ROOT, TARGET_DIR/ROOT_DIR, DATA_DIR,
-# and any explicit {MONGO,MINIO,MYSQL,REDIS}_DATA_DIR overrides.
+# and any explicit {MONGO,MINIO,POSTGRES,MYSQL,REDIS}_DATA_DIR overrides.
 # Flags: --yes (skip the confirm on a non-recommended-but-safe layout).
 #
 # Can also be SOURCED (PREFLIGHT_LIB_ONLY=1) to reuse resolve_service_data_dir.
@@ -105,7 +105,10 @@ if [ "$SRC_DIR" = "$TARGET_DIR" ]; then
 fi
 
 # ================= resolve + validate every stateful service =================
-SERVICES="mongo minio mysql redis"
+# mysql: the database of releases before PostgreSQL. Its directory is still
+# guarded (update.sh copies it into postgres once, and a rollback runs on it),
+# but a missing one is normal on an install that never had MySQL.
+SERVICES="mongo minio postgres mysql redis"
 PLAN=""; DANGER=0
 for svc in $SERVICES; do
   cfg="$(resolve_service_data_dir "$svc")"

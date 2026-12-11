@@ -137,9 +137,9 @@ SOURCES=absent run --domain chat.example.com --admin-email ops@example.com --yes
 
 echo "# re-run on an existing file keeps its secrets"
 run --domain chat.example.com --admin-email a@b.co --yes --out "$T/rr.yml"
-pw1="$(y .admin.password "$T/rr.yml")"; my1="$(y .databases.mysql.root_password "$T/rr.yml")"
+pw1="$(y .admin.password "$T/rr.yml")"; my1="$(y .databases.postgres.password "$T/rr.yml")"
 run --domain chat2.example.com --admin-email a@b.co --yes --out "$T/rr.yml"
-[ "$(y .admin.password "$T/rr.yml")" = "$pw1" ] && [ "$(y .databases.mysql.root_password "$T/rr.yml")" = "$my1" ] && [ "$(y .domains.api "$T/rr.yml")" = "api.chat2.example.com" ] && ok "re-run reconfigures, secrets kept" || fail "re-run secrets" "$(y .admin.password "$T/rr.yml") vs $pw1"
+[ "$(y .admin.password "$T/rr.yml")" = "$pw1" ] && [ "$(y .databases.postgres.password "$T/rr.yml")" = "$my1" ] && [ "$(y .domains.api "$T/rr.yml")" = "api.chat2.example.com" ] && ok "re-run reconfigures, secrets kept" || fail "re-run secrets" "$(y .admin.password "$T/rr.yml") vs $pw1"
 grep -q "reconfiguring it" "$T/out" && ok "re-run says it is reconfiguring" || fail "re-run message"
 run --domain chat.example.com --admin-email a@b.co --yes --force --out "$T/rr.yml"
 [ "$(y .admin.password "$T/rr.yml")" != "$pw1" ] && grep -q "WARNING: --force regenerates" "$T/err" && ok "--force starts over with a warning" || fail "force"

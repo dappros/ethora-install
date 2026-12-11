@@ -1043,7 +1043,11 @@ parse_config() {
     
     export MONGO_PORT=$(yq eval '.databases.mongo.port' "$CONFIG_FILE")
     export MONGO_DB=$(yq eval '.databases.mongo.database' "$CONFIG_FILE")
-    export MYSQL_ROOT_PASSWORD=$(yq eval '.databases.mysql.root_password' "$CONFIG_FILE")
+    export POSTGRES_PORT=$(yq eval '.databases.postgres.port // 5432' "$CONFIG_FILE")
+    export POSTGRES_PASSWORD=$(yq eval '.databases.postgres.password // ""' "$CONFIG_FILE")
+    # The MySQL root password of releases before PostgreSQL: still accepted from
+    # an old deploy.yml so the one-time copy of that database can log in.
+    export MYSQL_ROOT_PASSWORD=$(yq eval '.databases.mysql.root_password // ""' "$CONFIG_FILE")
     export REDIS_PORT=$(yq eval '.databases.redis.port' "$CONFIG_FILE")
     
     export BACKEND_PORT=$(yq eval '.services.backend.port' "$CONFIG_FILE")
@@ -1319,8 +1323,9 @@ parse_config() {
     export USDC_CONTRACT_ADDRESS=$(yq eval '.blockchain.usdc_contract_address // ""' "$CONFIG_FILE")
     
     # Reuse previously generated secrets from .deploy.env on re-runs.
-    # Important: MySQL root password is only applied on first initialization. If we regenerate it while
-    # the MySQL data dir is preserved, ejabberd will get 1045 and nginx will return 502 for /ws and /bosh.
+    # The PostgreSQL image applies POSTGRES_PASSWORD on the first start only; a regenerated
+    # value is pushed to the role by ensure-ejabberd-postgres.sh, but reusing the existing one
+    # keeps the role, the ejabberd config and the backend .env in step without that.
     ENV_FILE="$DEPLOY_DIR/.deploy.env"
     read_existing_env_export() {
         local file="$1"
@@ -1330,11 +1335,18 @@ parse_config() {
         grep -E "^export ${key}=" "$file" 2>/dev/null | head -n1 | sed -E "s/^export ${key}=\"(.*)\"$/\\1/"
     }
 
+    EXISTING_POSTGRES_PASSWORD="$(read_existing_env_export "$ENV_FILE" "POSTGRES_PASSWORD" || true)"
+    if { [ -z "$POSTGRES_PASSWORD" ] || [ "$POSTGRES_PASSWORD" == "null" ]; } && [ -n "$EXISTING_POSTGRES_PASSWORD" ]; then
+        export POSTGRES_PASSWORD="$EXISTING_POSTGRES_PASSWORD"
+        log "Reusing existing PostgreSQL password from $ENV_FILE"
+    fi
+    # Kept, never generated: only the copy of an existing MySQL database needs it
+    # (update.sh, compose/scripts/migrate-ejabberd-mysql-to-postgres.sh).
     EXISTING_MYSQL_ROOT_PASSWORD="$(read_existing_env_export "$ENV_FILE" "MYSQL_ROOT_PASSWORD" || true)"
     if { [ -z "$MYSQL_ROOT_PASSWORD" ] || [ "$MYSQL_ROOT_PASSWORD" == "null" ]; } && [ -n "$EXISTING_MYSQL_ROOT_PASSWORD" ]; then
         export MYSQL_ROOT_PASSWORD="$EXISTING_MYSQL_ROOT_PASSWORD"
-        log "Reusing existing MySQL root password from $ENV_FILE"
     fi
+    [ "$MYSQL_ROOT_PASSWORD" != "null" ] || export MYSQL_ROOT_PASSWORD=""
 
     EXISTING_AI_POSTGRES_PASSWORD="$(read_existing_env_export "$ENV_FILE" "AI_POSTGRES_PASSWORD" || true)"
     if [ "${AI_SERVICE_ENABLED:-false}" == "true" ] && { [ -z "$AI_PG_URL" ] || [ "$AI_PG_URL" == "null" ]; } && { [ -z "${AI_POSTGRES_PASSWORD:-}" ] || [ "${AI_POSTGRES_PASSWORD:-}" == "null" ]; } && [ -n "$EXISTING_AI_POSTGRES_PASSWORD" ]; then
@@ -1355,26 +1367,12 @@ parse_config() {
         log "Reusing existing INTERNAL_REQUESTS_SECRET from $ENV_FILE"
     fi
 
-    # If the MySQL data directory exists (bind mount) and we still don't have a password, abort with a clear message.
-    # This avoids silently generating a new password that won't match the already-initialized MySQL instance.
-    # Never assign the global MYSQL_DATA_DIR here: on a fresh host it would
-    # leak into docker compose and initialise MySQL at the legacy path
-    # instead of DATA_DIR/mysql (preflight-paths.sh then refuses the next
-    # run). Check both the configured and the legacy location read-only.
-    local existing_mysql_dir=""
-    for candidate in "${MYSQL_DATA_DIR:-}" "$EJABBERD_DIR/docker-data/my-sql"; do
-        [ -n "$candidate" ] && [ -d "$candidate" ] && [ "$(ls -A "$candidate" 2>/dev/null | wc -l)" -gt 0 ] && { existing_mysql_dir="$candidate"; break; }
-    done
-    if [ -n "$existing_mysql_dir" ]; then
-        if [ -z "$MYSQL_ROOT_PASSWORD" ] || [ "$MYSQL_ROOT_PASSWORD" == "null" ]; then
-            error "MySQL data directory exists at $existing_mysql_dir but no MySQL root password is set (and none found in $ENV_FILE). Set databases.mysql.root_password in deploy.yml or delete $existing_mysql_dir to reinitialize."
-        fi
-    fi
-
-    # Generate passwords if not provided
-    if [ -z "$MYSQL_ROOT_PASSWORD" ] || [ "$MYSQL_ROOT_PASSWORD" == "null" ]; then
-        export MYSQL_ROOT_PASSWORD=$(openssl rand -base64 32)
-        log "Generated MySQL root password"
+    # Generate passwords if not provided. An existing PostgreSQL data directory
+    # whose password is known to nobody gets the new one set on its role by
+    # ensure-ejabberd-postgres.sh (ALTER USER); nothing is reinitialised.
+    if [ -z "$POSTGRES_PASSWORD" ] || [ "$POSTGRES_PASSWORD" == "null" ]; then
+        export POSTGRES_PASSWORD=$(openssl rand -base64 32)
+        log "Generated PostgreSQL password"
     fi
     
     if [ -z "$XMPP_ADMIN_PASSWORD" ] || [ "$XMPP_ADMIN_PASSWORD" == "null" ]; then
@@ -1545,7 +1543,9 @@ export SSL_METHOD="$SSL_METHOD"
 export SSL_EMAIL="$SSL_EMAIL"
 export MONGO_PORT="$MONGO_PORT"
 export MONGO_DB="$MONGO_DB"
-export MYSQL_ROOT_PASSWORD="$MYSQL_ROOT_PASSWORD"
+export POSTGRES_PORT="${POSTGRES_PORT:-5432}"
+export POSTGRES_PASSWORD="$POSTGRES_PASSWORD"
+export MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-}"
 export REDIS_PORT="$REDIS_PORT"
 export BACKEND_PORT="$BACKEND_PORT"
 export NODE_ENV="${NODE_ENV:-production}"
@@ -1736,7 +1736,7 @@ main() {
         info "This will:"
         info "  - Stop all PM2 services (backend, frontend, ai-service, docs-parse-service)"
         info "  - Stop and remove all Ethora Docker containers"
-        info "  - Clean MongoDB and MySQL databases (removes all apps, users, and chat history)"
+        info "  - Clean MongoDB and PostgreSQL databases (removes all apps, users, and chat history)"
         echo
         read -p "Clean up previous installations? (y/N): " -r
         echo
@@ -1752,7 +1752,7 @@ main() {
     if [ "$RESET_DB" == "true" ]; then
         warn "WARNING: This will delete all data in:"
         warn "  - MongoDB database: ${MONGO_DB}"
-        warn "  - MySQL Ejabberd database (ejabberd_db)"
+        warn "  - PostgreSQL ejabberd database"
         warn "This will remove all apps, users, and chat history."
         if [ "${NON_INTERACTIVE:-false}" == "true" ]; then
             log "Non-interactive mode: auto-confirming --reset"
@@ -1768,7 +1768,7 @@ main() {
         # to kill random processes. perform_cleanup will:
         # - stop PM2 services (root + user)
         # - stop/remove Ethora containers
-        # - start mongo/mysql temporarily, run clean_database (includes MySQL 1045 auto-reinit), then stop containers
+        # - start mongo/postgres temporarily, run clean_database, then stop containers
         perform_cleanup
     fi
     
@@ -1820,7 +1820,7 @@ main() {
     # Stop and remove other conflicting containers before starting
     log "Checking for conflicting containers..."
     stop_conflicting_containers() {
-        local ports=("27017" "3306" "6379" "9000" "8001" "5280" "5443" "8099" "5433")
+        local ports=("27017" "3306" "5432" "6379" "9000" "8001" "5280" "5443" "8099" "5433")
         local containers_to_stop=()
         local seen_containers=()
         
@@ -1838,7 +1838,7 @@ main() {
         done
         
         # Check for existing containers with same names (from docker-compose)
-        local named_containers=("centrifugo" "crawler-service" "deploy_mongo_1" "deploy_mysql_1" "deploy_redis-server_1" "deploy_minio_1" "deploy_xmpp_1" "deploy_mongosetup_1" "deploy_uptime_1" "deploy_uptime-db_1" "deploy-uptime-1" "deploy-uptime-db-1")
+        local named_containers=("centrifugo" "crawler-service" "deploy_mongo_1" "deploy_postgres_1" "deploy-postgres-1" "deploy_mysql_1" "deploy-mysql-1" "deploy_redis-server_1" "deploy_minio_1" "deploy_xmpp_1" "deploy_mongosetup_1" "deploy_uptime_1" "deploy_uptime-db_1" "deploy-uptime-1" "deploy-uptime-db-1")
         for name in "${named_containers[@]}"; do
             if docker ps -a --format "{{.Names}}" 2>/dev/null | grep -q "^${name}$"; then
                 if [[ ! " ${seen_containers[@]} " =~ " ${name} " ]]; then
@@ -1933,8 +1933,6 @@ main() {
     # mongo command below; pick it up so the first start already has the cap.
     MONGO_CACHE_ARGS="$(sed -n -E 's/^export MONGO_CACHE_ARGS="(.*)"$/\1/p' "$DEPLOY_DIR/.deploy.env" 2>/dev/null | tail -1)"
     export MONGO_CACHE_ARGS
-    MYSQL_EXTRA_ARGS="$(sed -n -E 's/^export MYSQL_EXTRA_ARGS="(.*)"$/\1/p' "$DEPLOY_DIR/.deploy.env" 2>/dev/null | tail -1)"
-    export MYSQL_EXTRA_ARGS
     log "Starting Docker services..."
     # Change to root directory for docker-compose (volumes are relative to where docker-compose is run)
     cd "$ROOT_DIR"
@@ -1952,18 +1950,25 @@ main() {
     docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" "${COMPOSE_PROFILES[@]}" up -d || error "Failed to start Docker services"
 
     # Drop sentinel READMEs into stateful bind-mount targets (Mongo / MinIO /
-    # MySQL). The data paths default to locations nested under submodule dir
+    # PostgreSQL). The data paths default to locations nested under submodule dir
     # names, which look like leftover code to operators - the sentinels flag
     # them as live data so any 'ls' / 'find' sees the warning. Idempotent.
     if [ -x "$SCRIPT_DIR/ensure-data-sentinels.sh" ]; then
         bash "$SCRIPT_DIR/ensure-data-sentinels.sh" || true
     fi
 
-    # A fresh MySQL gets the schema from ejabberd-docker/docker/mysql2.sql, which
-    # already carries the wider MUC index prefixes; this only matters for an
-    # install over an existing database. Idempotent either way.
-    if [ -f "$SCRIPT_DIR/ensure-ejabberd-sql-schema.sh" ]; then
-        bash "$SCRIPT_DIR/ensure-ejabberd-sql-schema.sh" || true
+    # ejabberd's PostgreSQL: answers, role password = POSTGRES_PASSWORD, schema
+    # loaded (a fresh data directory gets it from ejabberd-docker/docker/pg.sql
+    # on the first start; this covers one initialised without it).
+    bash "$SCRIPT_DIR/ensure-ejabberd-postgres.sh" || error "PostgreSQL is not ready for ejabberd (see above)"
+    # An install over a host that ran releases before PostgreSQL still has
+    # ejabberd's MySQL data: copy it once (the script stops xmpp meanwhile and
+    # removes the mysql container; nothing to do when there is no such data).
+    if bash "$DEPLOY_DIR/compose/scripts/migrate-ejabberd-mysql-to-postgres.sh" \
+         --compose-file "$DEPLOY_DIR/docker-compose.enterprise.yml" --mysql-data "${MYSQL_DATA_DIR:-}"; then
+        docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" "${COMPOSE_PROFILES[@]}" up -d || error "Failed to start Docker services"
+    else
+        error "The copy of ejabberd's MySQL data into PostgreSQL did not complete; run the installer again or see deploy/compose/scripts/migrate-ejabberd-mysql-to-postgres.sh --help"
     fi
 
     if [ "${AI_SERVICE_ENABLED:-false}" == "true" ]; then
@@ -2041,9 +2046,9 @@ EOF
 
         # Add high-signal diagnostics for the most common failure in the field: xmpp container not reachable.
         if [ "$name" == "Ejabberd" ]; then
-            warn "Ejabberd did not become ready. Dumping docker-compose status and last logs for xmpp/mysql..."
+            warn "Ejabberd did not become ready. Dumping docker-compose status and last logs for xmpp/postgres..."
             docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" ps || true
-            docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" logs --tail 200 xmpp mysql || true
+            docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" logs --tail 200 xmpp postgres || true
             warn "Also check whether port 5280 is listening on the host:"
             warn "  sudo ss -lntp | grep ':5280' || true"
         fi
@@ -2051,60 +2056,8 @@ EOF
         error "$name failed to become ready"
     }
 
-    # MySQL password mismatch auto-detection (ejabberd DB).
-    # If MySQL has already been initialized (data dir preserved) but MYSQL_ROOT_PASSWORD changed,
-    # mysqladmin ping will never succeed and ejabberd will log "init error 1045" and nginx will 502 /ws and /bosh.
-    maybe_reinit_ejabberd_mysql_on_auth_mismatch() {
-        local mysql_data_dir="$EJABBERD_DIR/docker-data/my-sql"
-        local diag=""
-        # Only relevant when there is persisted data.
-        if [ ! -d "$mysql_data_dir" ] || [ "$(ls -A "$mysql_data_dir" 2>/dev/null | wc -l)" -eq 0 ]; then
-            return 1
-        fi
-
-        # Try a simple query to detect auth errors explicitly (mysqladmin ping doesn't always surface details).
-        diag="$(docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T mysql sh -lc "mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\" -e 'SELECT 1;' 2>&1" || true)"
-        if echo "$diag" | grep -qi "Access denied for user"; then
-            warn "Detected MySQL root password mismatch for Ejabberd (data dir exists but current MYSQL_ROOT_PASSWORD is rejected)."
-            warn "This causes ejabberd to drop /ws and /bosh (nginx 502) with p1_mysql_conn init error 1045."
-            warn "MySQL data dir: $mysql_data_dir"
-            warn "To fix, we must reinitialize this MySQL data directory (DESTROYS ejabberd chat DB only)."
-
-            local do_reset="false"
-            if [ "$RESET_DB" == "true" ]; then
-                do_reset="true"
-            elif [ -t 0 ]; then
-                echo
-                read -p "Reinitialize Ejabberd MySQL data dir now? This deletes XMPP chat DB. (y/N): " -r
-                echo
-                if [[ $REPLY =~ ^[Yy]$ ]]; then
-                    do_reset="true"
-                fi
-            fi
-
-            if [ "$do_reset" != "true" ]; then
-                warn "Skipping automatic reinit. If you want the installer to auto-fix this, rerun with --reset."
-                warn "Or manually wipe: rm -rf \"$mysql_data_dir\"/*  (then restart docker-compose mysql + xmpp)"
-                return 0
-            fi
-
-            log "Reinitializing Ejabberd MySQL data directory to fix password mismatch..."
-            docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" stop mysql >/dev/null 2>&1 || true
-            rm -rf "$mysql_data_dir"/* || true
-            docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" up -d mysql || error "Failed to start MySQL after reinit"
-            # MySQL init scripts will run automatically on fresh data dir.
-            return 0
-        fi
-
-        return 1
-    }
-    
     wait_for_service "MongoDB" "docker-compose -f \"$DEPLOY_DIR/docker-compose.enterprise.yml\" exec -T mongo mongosh --eval \"db.adminCommand('ping')\" --quiet"
-    # MySQL: if it fails due to auth mismatch on a preserved data dir, auto-remediate (interactive prompt or --reset).
-    if ! docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T mysql mysqladmin ping -h localhost -p"$MYSQL_ROOT_PASSWORD" --silent >/dev/null 2>&1; then
-        maybe_reinit_ejabberd_mysql_on_auth_mismatch || true
-    fi
-    wait_for_service "MySQL" "docker-compose -f \"$DEPLOY_DIR/docker-compose.enterprise.yml\" exec -T mysql mysqladmin ping -h localhost -p\"$MYSQL_ROOT_PASSWORD\" --silent"
+    wait_for_service "PostgreSQL" "docker-compose -f \"$DEPLOY_DIR/docker-compose.enterprise.yml\" exec -T postgres pg_isready -h 127.0.0.1 -U ejabberd -d ejabberd"
     wait_for_service "Ejabberd" "docker-compose -f \"$DEPLOY_DIR/docker-compose.enterprise.yml\" exec -T xmpp /home/ejabberd/bin/ejabberdctl ping"
 
     # Backend is a PM2-managed process (not a container). After setup-node-services, we also wait for /ping.
@@ -2326,8 +2279,8 @@ perform_cleanup() {
 
     # Re-load environment in case the caller environment is missing required vars.
     # This is important because docker-compose.enterprise.yml references variables like BACKEND_DIR,
-    # EJABBERD_DIR, MYSQL_ROOT_PASSWORD, MINIO_ROOT_PASSWORD, etc. If they are missing, docker-compose
-    # may fail to even start mongo/mysql (and then the cleanup DB wait loops will fail).
+    # EJABBERD_DIR, POSTGRES_PASSWORD, MINIO_ROOT_PASSWORD, etc. If they are missing, docker-compose
+    # may fail to even start mongo/postgres (and then the cleanup DB wait loops will fail).
     if [ -f "$DEPLOY_DIR/.deploy.env" ]; then
         # shellcheck disable=SC1090
         source "$DEPLOY_DIR/.deploy.env"
@@ -2396,7 +2349,7 @@ perform_cleanup() {
     
     # Stop conflicting containers
     log "Stopping conflicting containers..."
-    ports=("27017" "3306" "6379" "9000" "8001" "5280" "5443" "8099" "5433" "${AI_POSTGRES_PORT:-5434}")
+    ports=("27017" "3306" "5432" "6379" "9000" "8001" "5280" "5443" "8099" "5433" "${AI_POSTGRES_PORT:-5434}")
     containers_to_stop=()
     seen_containers=()
     
@@ -2410,7 +2363,7 @@ perform_cleanup() {
         fi
     done
     
-    named_containers=("centrifugo" "crawler-service" "deploy_mongo_1" "deploy_mysql_1" "deploy_redis-server_1" "deploy_minio_1" "deploy_xmpp_1" "deploy_mongosetup_1" "deploy_uptime_1" "deploy_uptime-db_1" "deploy-uptime-1" "deploy-uptime-db-1" "deploy_ai-postgres_1" "deploy-ai-postgres-1")
+    named_containers=("centrifugo" "crawler-service" "deploy_mongo_1" "deploy_postgres_1" "deploy-postgres-1" "deploy_mysql_1" "deploy-mysql-1" "deploy_redis-server_1" "deploy_minio_1" "deploy_xmpp_1" "deploy_mongosetup_1" "deploy_uptime_1" "deploy_uptime-db_1" "deploy-uptime-1" "deploy-uptime-db-1" "deploy_ai-postgres_1" "deploy-ai-postgres-1")
     for name in "${named_containers[@]}"; do
         if docker ps -a --format "{{.Names}}" 2>/dev/null | grep -q "^${name}$"; then
             if [[ ! " ${seen_containers[@]} " =~ " ${name} " ]]; then
@@ -2454,16 +2407,16 @@ perform_cleanup() {
     
     # Step 3: Start Docker services temporarily for database cleanup
     log "Starting Docker services temporarily for database cleanup..."
-    # Ensure critical paths are set for docker-compose file parsing (even when only starting mongo/mysql).
+    # Ensure critical paths are set for docker-compose file parsing (even when only starting mongo/postgres).
     export BACKEND_DIR="${BACKEND_DIR:-$ROOT_DIR/ethora-backend}"
     export EJABBERD_DIR="${EJABBERD_DIR:-$ROOT_DIR/ejabberd-docker}"
     export BACKEND_DATA_DIR="${BACKEND_DATA_DIR:-${BACKEND_DIR}/docker/data}"
 
-    if ! docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" up -d mongo mysql; then
+    if ! docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" up -d mongo postgres; then
         warn "Failed to start Docker services for cleanup. Showing docker-compose ps/logs for diagnostics:"
         docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" ps || true
-        docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" logs --tail 120 mongo mysql 2>/dev/null || true
-        error "Cannot continue cleanup: MongoDB/MySQL did not start"
+        docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" logs --tail 120 mongo postgres 2>/dev/null || true
+        error "Cannot continue cleanup: MongoDB/PostgreSQL did not start"
     fi
     sleep 5
     
@@ -2481,18 +2434,18 @@ perform_cleanup() {
 clean_database() {
     log "Cleaning databases..."
 
-    # Ensure mongo/mysql are running for cleanup. In --reset mode we may reach this function
+    # Ensure mongo/postgres are running for cleanup. In --reset mode we may reach this function
     # before the main docker-compose up happens, so exec/ping would fail with no containers.
-    log "Starting MongoDB/MySQL containers for database cleanup (if not already running)..."
+    log "Starting MongoDB/PostgreSQL containers for database cleanup (if not already running)..."
     # Ensure critical paths are set for docker-compose env substitution.
     export BACKEND_DIR="${BACKEND_DIR:-$ROOT_DIR/ethora-backend}"
     export EJABBERD_DIR="${EJABBERD_DIR:-$ROOT_DIR/ejabberd-docker}"
     export BACKEND_DATA_DIR="${BACKEND_DATA_DIR:-${BACKEND_DIR}/docker/data}"
-    if ! docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" up -d mongo mysql; then
-        warn "Failed to start MongoDB/MySQL for cleanup. Diagnostics:"
+    if ! docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" up -d mongo postgres; then
+        warn "Failed to start MongoDB/PostgreSQL for cleanup. Diagnostics:"
         docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" ps || true
-        docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" logs --tail 120 mongo mysql 2>/dev/null || true
-        error "Cannot continue cleanup: MongoDB/MySQL did not start"
+        docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" logs --tail 120 mongo postgres 2>/dev/null || true
+        error "Cannot continue cleanup: MongoDB/PostgreSQL did not start"
     fi
     sleep 3
     
@@ -2519,79 +2472,50 @@ clean_database() {
         db.dropDatabase();
     " --quiet || warn "Failed to drop MongoDB database (may not exist)"
     
-    # Wait for MySQL to be ready
-    log "Waiting for MySQL to be ready..."
+    # Wait for PostgreSQL (ejabberd's database) to be ready. Inside the container
+    # the local connection is trusted, so no password is involved here.
+    pg_sql() {
+        docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T postgres psql -v ON_ERROR_STOP=1 -qAt -U ejabberd -d ejabberd -c "$1"
+    }
+    log "Waiting for PostgreSQL to be ready..."
     for i in {1..30}; do
-        if docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T mysql mysqladmin ping -h localhost -p"$MYSQL_ROOT_PASSWORD" --silent > /dev/null 2>&1; then
-            log "MySQL is ready"
+        if [ "$(pg_sql 'SELECT 1' 2>/dev/null)" = "1" ]; then
+            log "PostgreSQL is ready"
             break
         fi
         if [ $i -eq 30 ]; then
-            warn "MySQL failed to start, skipping MySQL cleanup"
+            warn "PostgreSQL failed to start, skipping the ejabberd database cleanup"
             log "Databases cleaned successfully (MongoDB only)"
             return
         fi
         sleep 2
     done
 
-    # Verify that the current MYSQL_ROOT_PASSWORD actually works. This catches the common case where the
-    # MySQL data dir is persisted but the env password changed (1045). In --reset mode it's safe to
-    # reinitialize the ejabberd MySQL data dir automatically (it already implies wiping chat history).
-    mysql_auth_diag="$(docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T mysql sh -lc "mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\" -e 'SELECT 1;' 2>&1" || true)"
-    if echo "$mysql_auth_diag" | grep -qi "Access denied for user"; then
-        warn "MySQL is running but root authentication failed with the current MYSQL_ROOT_PASSWORD (1045)."
-        warn "This typically happens when the MySQL data directory was already initialized with a different root password."
-        if [ "$RESET_DB" == "true" ]; then
-            log "Reset mode: reinitializing Ejabberd MySQL data directory to restore password alignment..."
-            mysql_data_dir="$EJABBERD_DIR/docker-data/my-sql"
-            docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" stop mysql >/dev/null 2>&1 || true
-            rm -rf "$mysql_data_dir"/* || true
-            docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" up -d mysql || error "Failed to start MySQL after reinit"
-            sleep 5
-            # Wait for MySQL again
-            for i in {1..30}; do
-                if docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T mysql mysqladmin ping -h localhost -p"$MYSQL_ROOT_PASSWORD" --silent > /dev/null 2>&1; then
-                    log "MySQL is ready after reinit"
-                    break
-                fi
-                if [ $i -eq 30 ]; then
-                    warn "MySQL did not become ready after reinit. Diagnostics:"
-                    docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" ps mysql || true
-                    docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" logs --tail 120 mysql 2>/dev/null || true
-                    error "MySQL failed to start after reinit"
-                fi
-                sleep 2
-            done
-        else
-            warn "Not in --reset mode; refusing to wipe MySQL data dir automatically."
-            warn "To fix: set databases.mysql.root_password in deploy.yml to the original value, or wipe $EJABBERD_DIR/docker-data/my-sql/*"
-            warn "Raw MySQL auth error output:"
-            warn "$mysql_auth_diag"
-            return
-        fi
-    fi
-    
-    # Drop MySQL Ejabberd database
-    log "Dropping MySQL Ejabberd database..."
-    docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T mysql mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "DROP DATABASE IF EXISTS ejabberd_db;" 2>/dev/null || warn "Failed to drop MySQL database (may not exist)"
-
-    # IMPORTANT: Ejabberd will fail to start (and WS handshake will reset) if ejabberd_db doesn't exist.
-    # Recreate ejabberd_db + schema using the init SQL that is mounted into the mysql container.
-    log "Recreating MySQL Ejabberd database and schema..."
-    # Retry a few times to avoid flakiness right after container init.
+    # Drop everything ejabberd stored and load the schema again from the init
+    # script the container mounts (ejabberd-docker/docker/pg.sql).
+    log "Recreating the ejabberd PostgreSQL schema..."
+    pg_sql "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" >/dev/null 2>&1 || warn "Failed to drop the ejabberd schema (may not exist)"
     schema_ok=false
     for i in {1..5}; do
-        if docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T mysql sh -lc "mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\" < /docker-entrypoint-initdb.d/01.sql" >/dev/null 2>&1; then
+        if docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T postgres psql -v ON_ERROR_STOP=1 -q -U ejabberd -d ejabberd -f /docker-entrypoint-initdb.d/01-ejabberd.sql >/dev/null 2>&1; then
             schema_ok=true
             break
         fi
         sleep 2
     done
     if [ "$schema_ok" != "true" ]; then
-        warn "Failed to recreate MySQL ejabberd_db schema after retries (XMPP may not start)"
+        warn "Failed to recreate the ejabberd PostgreSQL schema after retries (XMPP may not start)"
     fi
-    
-    log "Databases cleaned successfully (MongoDB and MySQL)"
+    # A host that ran releases before PostgreSQL keeps its MySQL data directory
+    # for a rollback. A reset means "start empty", so mark the copy as done:
+    # otherwise the next update would copy the old chat data back in.
+    if [ -n "${MYSQL_DATA_DIR:-}" ] && [ -d "$MYSQL_DATA_DIR" ] && [ -n "$(ls -A "$MYSQL_DATA_DIR" 2>/dev/null | head -1)" ]; then
+        pg_sql "CREATE TABLE IF NOT EXISTS ethora_migrations (name text PRIMARY KEY, finished_at timestamptz NOT NULL DEFAULT now(), details text); INSERT INTO ethora_migrations (name, details) VALUES ('mysql_to_postgres', 'reset: the MySQL data at ${MYSQL_DATA_DIR//\'/\'\'} was not copied') ON CONFLICT (name) DO UPDATE SET finished_at = now(), details = EXCLUDED.details;" >/dev/null 2>&1 \
+            && log "MySQL data at $MYSQL_DATA_DIR left in place and marked as not to be copied (reset)" \
+            || warn "Could not mark the MySQL data as not to be copied; the next update may copy it into the empty database"
+    fi
+
+    log "Databases cleaned successfully (MongoDB and PostgreSQL)"
 }
 
 # Parse command line arguments
@@ -2635,7 +2559,7 @@ if [ -f "$SCRIPT_DIR/deploy-lock.sh" ]; then
 fi
 
 if [ "$RESET_DB" == "true" ]; then
-    log "Reset mode enabled - will clean MongoDB and MySQL databases"
+    log "Reset mode enabled - will clean MongoDB and PostgreSQL databases"
 fi
 if [ "$CLEANUP_ONLY" == "true" ]; then
     log "Cleanup-only mode enabled - will only clean databases, then exit"
@@ -2726,7 +2650,7 @@ if [ "$CLEANUP_ONLY" == "true" ]; then
                 error "yq is required for cleanup. Please install it or run the full installer first."
             fi
             export MONGO_DB=$(yq eval '.databases.mongo.database' "$DEPLOY_DIR/config/deploy.yml")
-            export MYSQL_ROOT_PASSWORD=$(yq eval '.databases.mysql.root_password' "$DEPLOY_DIR/config/deploy.yml")
+            export POSTGRES_PASSWORD=$(yq eval '.databases.postgres.password // ""' "$DEPLOY_DIR/config/deploy.yml")
             # Get paths from config
             CONFIG_BASE_DIR=$(yq eval '.paths.base' "$DEPLOY_DIR/config/deploy.yml" 2>/dev/null || echo "")
             if [ -n "$CONFIG_BASE_DIR" ] && [ "$CONFIG_BASE_DIR" != "null" ]; then
@@ -2754,7 +2678,7 @@ if [ "$CLEANUP_ONLY" == "true" ]; then
     warn "  2. Stop and remove all Ethora Docker containers"
     warn "  3. Delete all data in:"
     warn "     - MongoDB database: ${MONGO_DB:-ethora_prod}"
-    warn "     - MySQL Ejabberd database (ejabberd_db)"
+    warn "     - PostgreSQL ejabberd database"
     warn "This will remove all apps, users, and chat history."
     if [ "${NON_INTERACTIVE:-false}" == "true" ]; then
         log "Non-interactive mode: auto-confirming --cleanup-only"

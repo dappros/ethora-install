@@ -7,7 +7,8 @@
 #   deploy/compose/platforms/umbrel/build.sh && deploy/compose/platforms/casaos/build.sh
 #
 # The third-party tags are the exact releases the bundle's moving tags point
-# at when this runs (mongo, mysql, redis and minio are pinned already).
+# at when this runs (mongo, mysql, redis and minio are pinned already; postgres
+# follows the pgvector image's pg16 tag, which the ai module runs too).
 # Needs docker buildx (imagetools) and network access; an image that cannot
 # be resolved is written with @sha256:PENDING and the packages are not
 # installable until it is pinned.
@@ -33,6 +34,7 @@ digest() {
   echo "ETHORA_XMPP_IMAGE=$(digest "docker.io/dappros/ethora-xmpp:$BUILD")"
   echo "ETHORA_COMPOSE_INIT_IMAGE=$(digest "docker.io/dappros/ethora-compose-init:$BUILD")"
   echo "MONGO_IMAGE=$(digest "docker.io/library/mongo:6.0.8")"
+  echo "POSTGRES_IMAGE=$(digest "docker.io/pgvector/pgvector:pg16")"
   echo "MYSQL_IMAGE=$(digest "docker.io/library/mysql:8.1.0")"
   echo "REDIS_IMAGE=$(digest "docker.io/library/redis:7.4-alpine")"
   echo "MINIO_IMAGE=$(digest "docker.io/dappros/minio:RELEASE.2025-09-07T16-13-09Z")"

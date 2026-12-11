@@ -500,17 +500,17 @@ replace_template() {
     replace_literal "{{MONGO_PORT}}" "${MONGO_PORT}"
     replace_literal "{{MONGO_DB}}" "${MONGO_DB}"
     replace_literal "{{REDIS_PORT}}" "${REDIS_PORT}"
-    # MySQL port comes from databases.mysql.port in deploy.yml (default 3306).
-    # MYSQL_ROOT_PASSWORD is already exported by install.sh / .deploy.env.
-    # Both are consumed by the backend's MAM_MYSQL_* env vars (mod_mam archive
+    # PostgreSQL port comes from databases.postgres.port in deploy.yml (default
+    # 5432). POSTGRES_PASSWORD is already exported by install.sh / .deploy.env.
+    # Both are consumed by the backend's MAM_PG_* env vars (mod_mam archive
     # reader for the admin AI Widget conversation viewer).
-    _mysql_port="${MYSQL_PORT:-}"
-    if [ -z "${_mysql_port}" ] && command -v yq >/dev/null 2>&1 && [ -f "${CONFIG_FILE:-}" ]; then
-        _mysql_port="$(yq eval '.databases.mysql.port // "3306"' "${CONFIG_FILE}" 2>/dev/null)"
+    _postgres_port="${POSTGRES_PORT:-}"
+    if [ -z "${_postgres_port}" ] && command -v yq >/dev/null 2>&1 && [ -f "${CONFIG_FILE:-}" ]; then
+        _postgres_port="$(yq eval '.databases.postgres.port // "5432"' "${CONFIG_FILE}" 2>/dev/null)"
     fi
-    [ -z "${_mysql_port}" ] || [ "${_mysql_port}" = "null" ] && _mysql_port="3306"
-    replace_literal "{{MYSQL_PORT}}" "${_mysql_port}"
-    replace_literal "{{MYSQL_ROOT_PASSWORD}}" "${MYSQL_ROOT_PASSWORD:-}"
+    [ -z "${_postgres_port}" ] || [ "${_postgres_port}" = "null" ] && _postgres_port="5432"
+    replace_literal "{{POSTGRES_PORT}}" "${_postgres_port}"
+    replace_literal "{{POSTGRES_PASSWORD}}" "${POSTGRES_PASSWORD:-}"
     replace_literal "{{MINIO_ROOT_USER}}" "${MINIO_ROOT_USER}"
     replace_literal "{{MINIO_ROOT_PASSWORD}}" "${MINIO_ROOT_PASSWORD}"
     replace_literal "{{BLOCKCHAIN_ENABLED}}" "${BLOCKCHAIN_ENABLED:-false}"
@@ -878,7 +878,7 @@ MCP_DIR="${MCP_DIR:-$ROOT_DIR/ethora-mcp-server}"
 
 # Stateful data paths (Layer 3 of the rm-rf-safety work).
 #
-# Pick a clean location for Mongo / MinIO / MySQL state, instead of the
+# Pick a clean location for Mongo / MinIO / PostgreSQL state, instead of the
 # legacy nested-under-submodule paths (deploy/ethora-backend/infra/docker/data/...,
 # deploy/ejabberd-docker/docker-data/my-sql) that look like leftover code
 # and have actually been lost to an `rm -rf` in the past.
@@ -922,10 +922,14 @@ resolve_data_dir() {
 
 MONGO_DATA_DIR="$(resolve_data_dir MONGO_DATA_DIR "$LEGACY_BACKEND_DATA_DIR/mongo" "$NEW_DATA_ROOT/mongo")"
 MINIO_DATA_DIR="$(resolve_data_dir MINIO_DATA_DIR "$LEGACY_BACKEND_DATA_DIR/minio" "$NEW_DATA_ROOT/minio")"
+# ejabberd's database. POSTGRES_DATA_DIR is new with the move to PostgreSQL
+# (no legacy location); MYSQL_DATA_DIR stays resolved and persisted for the
+# one-time copy of an existing MySQL database (see update.sh) and its rollback.
+POSTGRES_DATA_DIR="$(resolve_data_dir POSTGRES_DATA_DIR "" "$NEW_DATA_ROOT/postgres")"
 MYSQL_DATA_DIR="$(resolve_data_dir MYSQL_DATA_DIR "$LEGACY_EJABBERD_DATA_DIR/my-sql" "$NEW_DATA_ROOT/mysql")"
 REDIS_DATA_DIR="$(resolve_data_dir REDIS_DATA_DIR "$LEGACY_BACKEND_DATA_DIR/redis" "$NEW_DATA_ROOT/redis")"
 
-export MONGO_DATA_DIR MINIO_DATA_DIR MYSQL_DATA_DIR REDIS_DATA_DIR
+export MONGO_DATA_DIR MINIO_DATA_DIR POSTGRES_DATA_DIR MYSQL_DATA_DIR REDIS_DATA_DIR
 
 # Persist so docker-compose / restart paths pick the same values on every
 # run, and migrate-data-paths.sh has a single place to update.
@@ -936,13 +940,15 @@ export MINIO_IMAGE
 persist_env_var "MINIO_IMAGE" "$MINIO_IMAGE"
 persist_env_var "MONGO_DATA_DIR" "$MONGO_DATA_DIR"
 persist_env_var "MINIO_DATA_DIR" "$MINIO_DATA_DIR"
+persist_env_var "POSTGRES_DATA_DIR" "$POSTGRES_DATA_DIR"
 persist_env_var "MYSQL_DATA_DIR" "$MYSQL_DATA_DIR"
 persist_env_var "REDIS_DATA_DIR" "$REDIS_DATA_DIR"
 
 log "Data directories:"
 log "  Mongo: $MONGO_DATA_DIR"
 log "  MinIO: $MINIO_DATA_DIR"
-log "  MySQL: $MYSQL_DATA_DIR"
+log "  PostgreSQL: $POSTGRES_DATA_DIR"
+log "  MySQL (migration only): $MYSQL_DATA_DIR"
 log "  Redis: $REDIS_DATA_DIR"
 LEGACY_WIDGET_DIR="$ROOT_DIR/ethora-sdk-widget"
 CANONICAL_WIDGET_DIR="$ROOT_DIR/ethora-ai-chat-widget"

@@ -10,11 +10,11 @@
 # Mongo state. Moving data out of submodule-named paths removes that trap.
 #
 # What this does:
-#   1. Stops the compose stack (mongo, minio, mysql, and dependents)
+#   1. Stops the compose stack (mongo, minio, postgres, mysql, and dependents)
 #   2. For each service whose current bind path is "legacy" (inside an
 #      ethora-backend/ or ejabberd-docker/ path), rsyncs the data to
 #      $ROOT_DIR/data/<service>/
-#   3. Persists explicit MONGO_DATA_DIR / MINIO_DATA_DIR / MYSQL_DATA_DIR
+#   3. Persists explicit MONGO_DATA_DIR / MINIO_DATA_DIR / MYSQL_DATA_DIR / POSTGRES_DATA_DIR
 #      in .deploy.env so subsequent runs use the new location
 #   4. Restarts the stack
 #   5. Verifies the mount points changed and key data is present
@@ -160,6 +160,7 @@ log "Stopping docker stack to migrate data..."
 ( cd "$DEPLOY_DIR" && \
   MONGO_DATA_DIR="$CURRENT_MONGO" MINIO_DATA_DIR="$CURRENT_MINIO" \
   MYSQL_DATA_DIR="$CURRENT_MYSQL" REDIS_DATA_DIR="$CURRENT_REDIS" \
+  POSTGRES_DATA_DIR="${POSTGRES_DATA_DIR:-$NEW_ROOT/postgres}" \
   docker compose -f docker-compose.enterprise.yml stop ) || \
   warn "Some services were not running; continuing"
 
@@ -196,6 +197,9 @@ log "Updating $ENV_FILE with new explicit paths..."
 write_env_var "MONGO_DATA_DIR" "$NEW_ROOT/mongo"
 write_env_var "MINIO_DATA_DIR" "$NEW_ROOT/minio"
 write_env_var "MYSQL_DATA_DIR" "$NEW_ROOT/mysql"
+# PostgreSQL (ejabberd's database since the move off MySQL) has no legacy
+# location: it is created under the new root and only pinned here.
+write_env_var "POSTGRES_DATA_DIR" "${POSTGRES_DATA_DIR:-$NEW_ROOT/postgres}"
 write_env_var "REDIS_DATA_DIR" "$NEW_ROOT/redis"
 write_env_var "DATA_DIR" "$NEW_ROOT"
 
@@ -205,6 +209,7 @@ write_env_var "DATA_DIR" "$NEW_ROOT"
 export DATA_DIR="$NEW_ROOT"
 export MONGO_DATA_DIR="$NEW_ROOT/mongo" MINIO_DATA_DIR="$NEW_ROOT/minio"
 export MYSQL_DATA_DIR="$NEW_ROOT/mysql" REDIS_DATA_DIR="$NEW_ROOT/redis"
+export POSTGRES_DATA_DIR="${POSTGRES_DATA_DIR:-$NEW_ROOT/postgres}"
 
 # Drop sentinels into the new locations immediately so a `find` finds them.
 if [ -x "$SCRIPT_DIR/ensure-data-sentinels.sh" ]; then
@@ -249,6 +254,7 @@ verify_mount() {
 }
 verify_mount deploy-mongo-1        /data/db        "$NEW_ROOT/mongo"
 verify_mount deploy-minio-1        /data           "$NEW_ROOT/minio"
+verify_mount deploy-postgres-1     /var/lib/postgresql/data "${POSTGRES_DATA_DIR:-$NEW_ROOT/postgres}"
 verify_mount deploy-mysql-1        /var/lib/mysql  "$NEW_ROOT/mysql"
 verify_mount deploy-redis-server-1 /data           "$NEW_ROOT/redis"
 

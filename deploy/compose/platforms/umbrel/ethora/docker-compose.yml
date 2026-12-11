@@ -27,12 +27,13 @@ services:
       SECRET_FOR_FILES_ENCRYPTION: ${APP_ETHORA_SECRET_FOR_FILES_ENCRYPTION}
       XMPP_ADMIN_PASSWORD: ${APP_ETHORA_XMPP_ADMIN_PASSWORD}
       INTERNAL_REQUESTS_SECRET: ${APP_ETHORA_INTERNAL_REQUESTS_SECRET}
+      POSTGRES_PASSWORD: ${APP_ETHORA_POSTGRES_PASSWORD}
       MYSQL_ROOT_PASSWORD: ${APP_ETHORA_MYSQL_ROOT_PASSWORD}
       MINIO_ROOT_USER: ${APP_ETHORA_MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${APP_ETHORA_MINIO_ROOT_PASSWORD}
     volumes:
       - ${APP_DATA_DIR}/data/config:/out/config
-      - ${APP_DATA_DIR}/data/mysql-initdb:/out/mysql-initdb
+      - ${APP_DATA_DIR}/data/postgres-initdb:/out/postgres-initdb
       - ${APP_DATA_DIR}/data/secrets:/out/secrets
     restart: "on-failure"
     logging:
@@ -73,26 +74,70 @@ services:
       options:
         max-size: "20m"
         max-file: "5"
-  mysql:
-    image: docker.io/library/mysql:8.1.0@sha256:f61944ff3f2961363a4d22913b2ac581523273679d7e14dd26e8db8c9f571a7e
-    command: ["--default-authentication-plugin=mysql_native_password"]
+  postgres:
+    image: docker.io/pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
     environment:
-      MYSQL_ROOT_PASSWORD_FILE: /ethora/config/mysql/root-password
-      MYSQL_ROOT_HOST: "%"
+      POSTGRES_USER: ejabberd
+      POSTGRES_DB: ejabberd
+      POSTGRES_PASSWORD_FILE: /ethora/config/postgres/password
     volumes:
-      - ${APP_DATA_DIR}/data/mysql:/var/lib/mysql
-      - ${APP_DATA_DIR}/data/mysql-initdb:/docker-entrypoint-initdb.d:ro
+      - ${APP_DATA_DIR}/data/postgres:/var/lib/postgresql/data
+      - ${APP_DATA_DIR}/data/postgres-initdb:/docker-entrypoint-initdb.d:ro
       - ${APP_DATA_DIR}/data/config:/ethora/config:ro
     depends_on:
       config:
         condition: service_completed_successfully
     restart: on-failure
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$(cat /ethora/config/mysql/root-password)\" --silent"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ejabberd -d ejabberd"]
       interval: 10s
       timeout: 5s
       retries: 30
       start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+  mysql:
+    image: docker.io/library/mysql:8.1.0@sha256:f61944ff3f2961363a4d22913b2ac581523273679d7e14dd26e8db8c9f571a7e
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        [ -d /var/lib/mysql/ejabberd_db ] || { echo "no MySQL database in this volume: nothing to run"; exit 0; }
+        exec docker-entrypoint.sh mysqld --default-authentication-plugin=mysql_native_password --performance-schema=OFF
+    volumes:
+      - ${APP_DATA_DIR}/data/mysql:/var/lib/mysql
+    restart: on-failure
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+  postgres-migrate:
+    image: docker.io/dappros/ethora-compose-init:2610.71@sha256:2075aa3dd88774d6e07a347f5bc11b3f6e0cd7f81d62376949d9297890c81cf3
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        s=/ethora/config/scripts/migrate-ejabberd-mysql-to-postgres.sh
+        [ -f "$$s" ] || { echo "[postgres-migrate] no migration script in this release: nothing to do"; exit 0; }
+        export MYSQL_HOST=mysql PGHOST=postgres PGUSER=ejabberd PGDATABASE=ejabberd
+        export MYSQL_PWD="$$(cat /ethora/config/mysql/root-password 2>/dev/null)" PGPASSWORD="$$(cat /ethora/config/postgres/password)"
+        exec bash "$$s" --mysql-data /mysql-data --schema /initdb/01-ejabberd.sql $${ETHORA_MIGRATE_FORCE:+--force}
+    environment:
+      ETHORA_MIGRATE_FORCE: ${ETHORA_MIGRATE_FORCE:-}
+    volumes:
+      - ${APP_DATA_DIR}/data/config:/ethora/config:ro
+      - ${APP_DATA_DIR}/data/mysql:/mysql-data:ro
+      - ${APP_DATA_DIR}/data/postgres-initdb:/initdb:ro
+    depends_on:
+      config:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      mysql:
+        condition: service_started
+    restart: "on-failure"
     logging:
       driver: json-file
       options:
@@ -144,8 +189,10 @@ services:
     depends_on:
       config:
         condition: service_completed_successfully
-      mysql:
+      postgres:
         condition: service_healthy
+      postgres-migrate:
+        condition: service_completed_successfully
     restart: on-failure
     healthcheck:
       test: ["CMD-SHELL", "test -f /tmp/ethora-admin-ready && /opt/ejabberd/bin/ejabberdctl status >/dev/null"]

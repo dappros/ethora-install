@@ -99,26 +99,47 @@ log "Ejabberd directory: $EJABBERD_DIR"
 log "Ejabberd config file: $EJABBERD_CONFIG"
 COMPOSE_FILE="$DEPLOY_DIR/docker-compose.enterprise.yml"
 
-# Also ensure Ejabberd SQL password matches the MySQL container root password.
-# If these diverge, Ejabberd may start but will fail XMPP features and drop HTTP requests (/ws, /bosh),
-# resulting in nginx 502 and reconnect loops in the frontend.
-update_sql_password() {
-    local cfg="$1"
-    if [ -z "${MYSQL_ROOT_PASSWORD:-}" ]; then
-        warn "MYSQL_ROOT_PASSWORD is not set; skipping ejabberd sql_password update"
-        return 0
-    fi
-    if [ ! -f "$cfg" ]; then
-        warn "Ejabberd config not found for sql_password update: $cfg"
-        return 0
-    fi
+# ejabberd keeps its state in PostgreSQL: the postgres service of
+# docker-compose.enterprise.yml (role and database "ejabberd", password
+# POSTGRES_PASSWORD from .deploy.env, databases.postgres in deploy.yml). Every
+# sql_* key is written, not only the password, so a config that still carries
+# the MySQL settings of an earlier release is turned into the PostgreSQL one by
+# the same render. If the password diverges from the role's, ejabberd starts but
+# fails every XMPP feature and drops /ws and /bosh (nginx 502, reconnect loops).
+# A value goes into sed replacement text: \, | (the delimiter) and & are
+# escaped so an operator-chosen password renders literally.
+sed_escape_replacement() { printf '%s' "$1" | sed -e 's/[\\|&]/\\&/g'; }
 
-    # Replace only the sql_password line (keep config structure intact).
-    # Quote the value because passwords may include special characters.
-    sed_i "s|^sql_password:.*|sql_password: \"${MYSQL_ROOT_PASSWORD}\"|g" "$cfg" || warn "Failed to update sql_password in $cfg"
-    log "Updated ejabberd sql_password to match MYSQL_ROOT_PASSWORD"
-    grep -n "^sql_username:" -n "$cfg" 2>/dev/null || true
-    grep -n "^sql_password:" -n "$cfg" 2>/dev/null || true
+# set_yaml_top_key <config> <key> <value>: replace the top-level line or
+# append it (the template may lack a final newline).
+set_yaml_top_key() {
+    local cfg="$1" key="$2" value="$3"
+    if grep -qE "^${key}:" "$cfg"; then
+        sed_i "s|^${key}:.*|${key}: $(sed_escape_replacement "$value")|" "$cfg" || warn "Failed to update ${key} in $cfg"
+    else
+        [ -z "$(tail -c 1 "$cfg")" ] || echo >> "$cfg"
+        printf '%s: %s\n' "$key" "$value" >> "$cfg" || warn "Failed to add ${key} to $cfg"
+    fi
+}
+
+update_sql_settings() {
+    local cfg="$1"
+    if [ ! -f "$cfg" ]; then
+        warn "Ejabberd config not found for sql settings update: $cfg"
+        return 0
+    fi
+    set_yaml_top_key "$cfg" sql_type pgsql
+    set_yaml_top_key "$cfg" sql_server "\"${EJABBERD_SQL_SERVER:-postgres}\""
+    set_yaml_top_key "$cfg" sql_port "${EJABBERD_SQL_PORT:-5432}"
+    set_yaml_top_key "$cfg" sql_database "\"${EJABBERD_SQL_DATABASE:-ejabberd}\""
+    set_yaml_top_key "$cfg" sql_username "\"${EJABBERD_SQL_USERNAME:-ejabberd}\""
+    if [ -z "${POSTGRES_PASSWORD:-}" ]; then
+        warn "POSTGRES_PASSWORD is not set; skipping ejabberd sql_password update"
+    else
+        set_yaml_top_key "$cfg" sql_password "\"${POSTGRES_PASSWORD}\""
+        log "Updated ejabberd sql_password to match POSTGRES_PASSWORD"
+    fi
+    grep -n -E "^sql_(type|server|port|database|username):" "$cfg" 2>/dev/null || true
 }
 
 # Ensure the admin/apicommands ACL JID matches the configured XMPP domain.
@@ -477,7 +498,7 @@ if [ "$XMPP_DOMAIN" == "localhost" ]; then
             log "Config is ejabberd-local.yml itself; rendering in place"
         fi
         update_api_acl_admin_jid "$RENDER_TARGET"
-        update_sql_password "$RENDER_TARGET"
+        update_sql_settings "$RENDER_TARGET"
         update_tracking_urls_and_secret "$RENDER_TARGET"
         update_offline_post_urls_and_secret "$RENDER_TARGET"
         update_certfiles_path "$RENDER_TARGET"
@@ -501,7 +522,7 @@ else
         # Show the result for quick troubleshooting (helps when multiple ejabberd.yml files exist).
         grep -n "^hosts:" -A2 "$RENDER_TARGET" || true
         update_api_acl_admin_jid "$RENDER_TARGET"
-        update_sql_password "$RENDER_TARGET"
+        update_sql_settings "$RENDER_TARGET"
         update_tracking_urls_and_secret "$RENDER_TARGET"
         update_offline_post_urls_and_secret "$RENDER_TARGET"
         update_certfiles_path "$RENDER_TARGET"
@@ -517,7 +538,7 @@ else
             sed_i "s/^  - .*/  - $XMPP_DOMAIN/" "$RENDER_TARGET"
             grep -n "^hosts:" -A2 "$RENDER_TARGET" || true
             update_api_acl_admin_jid "$RENDER_TARGET"
-            update_sql_password "$RENDER_TARGET"
+            update_sql_settings "$RENDER_TARGET"
             update_tracking_urls_and_secret "$RENDER_TARGET"
             update_offline_post_urls_and_secret "$RENDER_TARGET"
             update_certfiles_path "$RENDER_TARGET"
@@ -539,7 +560,7 @@ log "Ejabberd configuration updated"
 # that fails the check is thrown away and the live file stays as it was; an
 # in-place render that fails is reported (the file is already changed) and
 # update.sh stops before docker touches the chat server.
-if ! MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-}" XMPP_DOMAIN="$XMPP_DOMAIN" \
+if ! POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-}" XMPP_DOMAIN="$XMPP_DOMAIN" \
      bash "$SCRIPT_DIR/check-ejabberd-config.sh" "$RENDER_TARGET" "$RENDER_TEMPLATE"; then
     if [ "$RENDER_TARGET" != "$EJABBERD_CONFIG" ]; then
         echo "[ERROR] The rendered ejabberd config failed its checks; $EJABBERD_CONFIG is left as it was" >&2

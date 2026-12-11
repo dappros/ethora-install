@@ -2,7 +2,7 @@
 
 [Ethora](https://ethora.com) Core on Kubernetes: the API, the web chat and
 admin panel, the XMPP server (ejabberd with the Ethora modules) and file
-storage, with MongoDB, MySQL, Redis and MinIO, behind one Ingress
+storage, with MongoDB, PostgreSQL, Redis and MinIO, behind one Ingress
 per public host with cert-manager TLS.
 
 It is the Kubernetes form of the compose bundle (`deploy/compose/`): the
@@ -70,7 +70,8 @@ spec:
 | Component | Kind | Image | Role |
 |---|---|---|---|
 | `mongo` | StatefulSet, PVC | `mongo:6.0.8` | apps, users, chats, message archive (single-node replica set) |
-| `mysql` | StatefulSet, PVC | `mysql:8.1.0` | ejabberd: XMPP accounts, rooms, history |
+| `postgres` | StatefulSet, PVC | `pgvector/pgvector:pg16` | ejabberd: XMPP accounts, rooms, history |
+| `mysql` | StatefulSet, PVC | `mysql:8.1.0` | this release only: the database of installs from chart 26.11 and earlier, while its PVC exists (see Upgrading from MySQL) |
 | `redis` | StatefulSet, PVC | `redis:7.4-alpine` | cache and queues |
 | `minio` | StatefulSet, PVC | `dappros/minio` | uploaded files |
 | `xmpp` | Deployment (1) | `dappros/ethora-xmpp` | ejabberd with the Ethora modules |
@@ -117,9 +118,9 @@ delete the PVCs and `<release>-ethora-core-secrets` after uninstalling.
 
 [`values-external-databases.yaml`](values-external-databases.yaml) switches
 the bundled StatefulSets off and points the API and ejabberd at managed
-services, with what each must provide (a MongoDB replica set, MySQL 8 with
-an `ejabberd_db` database, Redis without a password, S3-compatible storage
-over plain HTTP). That file is rendered in CI but has not been run against
+services, with what each must provide (a MongoDB replica set, PostgreSQL 16
+with a database the role owns, Redis without a password, S3-compatible
+storage over plain HTTP). That file is rendered in CI but has not been run against
 managed services.
 
 ## Upgrade
@@ -127,6 +128,22 @@ managed services.
 ```bash
 helm upgrade ethora oci://docker.io/dappros/ethora-core -n ethora --reuse-values
 ```
+
+### Upgrading from MySQL (chart 26.11 and earlier)
+
+ejabberd's database moved from MySQL to PostgreSQL in chart 26.12. The
+upgrade copies it once: the `mysql` StatefulSet stays while its PVC
+(`data-<release>-ethora-core-mysql-0`) exists (`mysql.enabled: auto`), the
+new `postgres` StatefulSet starts empty, and the xmpp pod's `postgres-migrate`
+init step copies every table (row counts compared, the result recorded in
+PostgreSQL) before ejabberd starts; the chat server is down for the copy,
+seconds to minutes depending on the archive. `kubectl -n ethora logs deploy/
+ethora-ethora-core-xmpp -c postgres-migrate` shows it. The MySQL data is only
+read, so `helm rollback` runs on it untouched; after a rollback that ran on
+MySQL for a while, delete the postgres PVC before upgrading again, and the
+copy repeats. Once the new release runs, delete the MySQL PVC; the next
+upgrade then drops the StatefulSet, and the following chart release removes
+`mysql.*` and `secrets.mysqlRootPassword`.
 
 The default image tags follow the release line (`2610`), a moving tag that
 nodes cache (`imagePullPolicy: IfNotPresent`). To update deterministically,
@@ -137,12 +154,12 @@ runs the migrations.
 
 ## Backup
 
-The data is in four PVCs (`data-<release>-ethora-core-{mongo,mysql,redis,minio}-0`)
+The data is in four PVCs (`data-<release>-ethora-core-{mongo,postgres,redis,minio}-0`)
 and the Secret. Use your cluster's volume snapshots, or dump the databases:
 
 ```bash
 kubectl -n ethora exec ethora-ethora-core-mongo-0 -- mongodump --archive --gzip > mongo.archive.gz
-kubectl -n ethora exec ethora-ethora-core-mysql-0 -c mysql -- sh -c 'mysqldump -uroot -p"$(cat /ethora/config/mysql/root-password)" --single-transaction --databases ejabberd_db' | gzip > mysql.sql.gz
+kubectl -n ethora exec ethora-ethora-core-postgres-0 -c postgres -- pg_dump -U ejabberd -d ejabberd -Fc > ejabberd.dump
 kubectl -n ethora get secret ethora-ethora-core-secrets -o yaml > secrets.yaml
 ```
 

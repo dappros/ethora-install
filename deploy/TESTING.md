@@ -47,7 +47,7 @@ After deployment, services will be accessible on:
   - API: `http://localhost:9000`
   - Console: `http://localhost:9001` (minioroot123 / minioroot123)
 - **MongoDB**: `localhost:27017`
-- **MySQL**: `localhost:3306` (root / root)
+- **PostgreSQL**: `localhost:5432` (ejabberd / ejabberd)
 - **Redis**: `localhost:6379`
 
 ### 4. Test Basic Functionality
@@ -80,8 +80,8 @@ services:
 databases:
   mongo:
     port: 27018  # Instead of 27017
-  mysql:
-    port: 3307   # Instead of 3306
+  postgres:
+    port: 5433   # Instead of 5432
   redis:
     port: 6380   # Instead of 6379
 ```
@@ -123,7 +123,7 @@ pm2 stop all
 - ✅ MongoDB (with replica set)
 - ✅ Redis
 - ✅ MinIO
-- ✅ MySQL (for Ejabberd)
+- ✅ PostgreSQL (for Ejabberd)
 - ✅ Ejabberd XMPP server
 - ✅ Backend API (Node.js)
 - ✅ Frontend build

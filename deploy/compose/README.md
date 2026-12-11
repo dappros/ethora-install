@@ -145,8 +145,9 @@ message sent over `wss://xmpp.<root>/ws`, a file uploaded and read back from
 | `api`, `jobs` | `dappros/ethora-api` | HTTP API (`api.<root>`, Swagger at `/api-docs/`), cron and queue workers |
 | `xmpp` | `dappros/ethora-xmpp` | ejabberd with the Ethora modules (`xmpp.<root>`, WebSocket at `/ws`) |
 | `minio` | `dappros/minio` | file storage (`files.<root>`) |
-| `mongo`, `mysql`, `redis` | stock images | internal only |
-| `config`, `mongo-init`, `init` | the images above | one-shot steps, run on every `up`, then exit (0) |
+| `mongo`, `postgres`, `redis` | stock images | internal only (`postgres`: ejabberd's database, the pgvector image) |
+| `mysql` | stock image | this release only: the database of installs from before PostgreSQL, copied into `postgres` on the first start by `postgres-migrate`; exits at once on a new install |
+| `config`, `mongo-init`, `postgres-migrate`, `init` | the images above | one-shot steps, run on every `up`, then exit (0) |
 | `ai-service`, `docs-parse`, `widget`, `ai-postgres` | `dappros/ethora-ai`, `pgvector`, `caddy` | the `ai` module (profile `ai`; see Enterprise modules) |
 | `push`, `push-worker`, `playground`, `mcp`, `uptime`, `uptime-db` | `dappros/ethora-push`, `-playground`, `-mcp`, `-uptime`, `postgres` | the other modules, each behind its profile |
 | `livekit`, `coturn` | `livekit/livekit-server`, `coturn/coturn` | the `calls` module (profile `calls`): group calls and peer-to-peer call relay |
@@ -222,7 +223,7 @@ docker compose up -d --force-recreate
 ```
 
 `ADMIN_PASSWORD` only sets the password the admin account starts with;
-change it in the admin panel afterwards. `MYSQL_ROOT_PASSWORD` and
+change it in the admin panel afterwards. `POSTGRES_PASSWORD` and
 `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` are written into the databases on
 the first start and must not change after it.
 
@@ -237,7 +238,8 @@ Named Docker volumes (under `/var/lib/docker/volumes/` on a default host):
 | Volume | Contents |
 |---|---|
 | `ethora_mongo` | apps, users, chats, message archive |
-| `ethora_mysql` | ejabberd: XMPP accounts, rooms, message history |
+| `ethora_postgres` | ejabberd: XMPP accounts, rooms, message history |
+| `ethora_mysql` | the same data of an install from before PostgreSQL, kept for a rollback until the next release (`docker volume rm ethora_mysql` after that) |
 | `ethora_minio` | uploaded files |
 | `ethora_redis` | cache and queues |
 | `ethora_caddy-data` | certificates and the ACME account |
@@ -250,7 +252,7 @@ Named Docker volumes (under `/var/lib/docker/volumes/` on a default host):
 
 They survive `docker compose down`, image updates and reboots.
 `docker compose down -v` deletes them, and with them every chat and file.
-The volumes `ethora_config`, `ethora_mysql-initdb`, `ethora_mongo-config` and
+The volumes `ethora_config`, `ethora_postgres-initdb`, `ethora_mongo-config` and
 `ethora_caddy-config` are regenerated and need no backup; `ethora_secrets`
 does, since the databases were initialised with its passwords.
 
@@ -261,7 +263,7 @@ Stop the stack for a consistent copy (a minute of downtime):
 ```bash
 mkdir -p backup && cp .env backup/
 docker compose stop
-for v in mongo mysql minio redis caddy-data secrets; do
+for v in mongo postgres minio redis caddy-data secrets; do
   docker run --rm -v ethora_$v:/v:ro -v "$PWD/backup:/b" alpine tar czf /b/$v.tgz -C /v .
 done
 docker compose start
@@ -276,7 +278,7 @@ anything has started there:
 ```bash
 cp backup/.env .env
 docker compose create          # pulls the images, creates the empty volumes
-for v in mongo mysql minio redis caddy-data secrets; do
+for v in mongo postgres minio redis caddy-data secrets; do
   docker run --rm -v ethora_$v:/v -v "$PWD/backup:/b:ro" alpine tar xzf /b/$v.tgz -C /v
 done
 docker compose up -d
@@ -286,7 +288,7 @@ Without downtime, dump the two databases instead and copy the files volume:
 
 ```bash
 docker compose exec -T mongo mongodump --archive --gzip > backup/mongo.archive.gz
-docker compose exec -T mysql sh -c 'mysqldump -uroot -p"$(cat "$MYSQL_ROOT_PASSWORD_FILE")" --single-transaction --databases ejabberd_db' | gzip > backup/mysql.sql.gz
+docker compose exec -T postgres pg_dump -U ejabberd -d ejabberd -Fc > backup/ejabberd.dump
 docker run --rm -v ethora_minio:/v:ro -v "$PWD/backup:/b" alpine tar czf /b/minio.tgz -C /v .
 ```
 
@@ -449,7 +451,7 @@ images and renders the same configuration with `ethora-compose-init`:
 
 The Cloudron package [`deploy/cloudron`](../cloudron/) runs the stack as one
 Cloudron app: the same payloads, copied out of the release images, under
-supervisord, on Cloudron's MongoDB, MySQL and Redis addons, rendered by this
+supervisord, on Cloudron's MongoDB, PostgreSQL and Redis addons, rendered by this
 bundle's `render-config.sh` in one-origin mode behind Cloudron's proxy.
 
 ## Umbrel and CasaOS

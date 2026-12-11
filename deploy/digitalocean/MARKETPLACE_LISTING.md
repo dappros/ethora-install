@@ -13,7 +13,7 @@ Paste-ready values for the vendor portal form.
     Ethora is a chat and messaging platform you run yourself. This 1-Click
     installs a complete Ethora Core server: the API, the web chat and admin
     panel, an XMPP server (ejabberd with the Ethora modules) and the databases
-    they need (MongoDB, MySQL, Redis, MinIO object storage), with TLS from
+    they need (MongoDB, PostgreSQL, Redis, MinIO object storage), with TLS from
     Let's Encrypt.
 
     After creating the droplet, open http://<droplet ip>:8888 (user admin,
@@ -39,7 +39,7 @@ Paste-ready values for the vendor portal form.
 | Ethora Core (API, admin panel, XMPP modules) | 2610.5 | Ethora Core Software License |
 | ejabberd | 26.04 | GPL-2.0 |
 | MongoDB | 6.0.8 | SSPL-1.0 |
-| MySQL | 8.1.0 | GPL-2.0 |
+| PostgreSQL | 16 (pgvector image) | PostgreSQL License |
 | Redis | 7 | RSALv2 / SSPLv1 |
 | MinIO | RELEASE.2025-09-07 | AGPL-3.0 |
 | Docker Engine | 28 | Apache-2.0 |

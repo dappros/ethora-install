@@ -529,14 +529,15 @@ warn_if_data_paths_confusable() {
   local legacy_backend_data="${BACKEND_DATA_DIR:-$SOURCE_DEPLOY_DIR/ethora-backend/infra/docker/data}"
   local legacy_ejabberd="${EJABBERD_DIR:-$SOURCE_DEPLOY_DIR/ejabberd-docker}"
 
-  local mongo_dir minio_dir mysql_dir redis_dir
+  local mongo_dir minio_dir postgres_dir mysql_dir redis_dir
   mongo_dir="${MONGO_DATA_DIR:-$legacy_backend_data/mongo}"
   minio_dir="${MINIO_DATA_DIR:-$legacy_backend_data/minio}"
+  postgres_dir="${POSTGRES_DATA_DIR:-}"
   mysql_dir="${MYSQL_DATA_DIR:-$legacy_ejabberd/docker-data/my-sql}"
   redis_dir="${REDIS_DATA_DIR:-$legacy_backend_data/redis}"
 
   local nested=()
-  for d in "$mongo_dir" "$minio_dir" "$mysql_dir" "$redis_dir"; do
+  for d in "$mongo_dir" "$minio_dir" "$postgres_dir" "$mysql_dir" "$redis_dir"; do
     case "$d" in
       */ethora-backend/*|*/ejabberd-docker/*)
         nested+=("$d")
@@ -552,7 +553,7 @@ warn_if_data_paths_confusable() {
   done
   warn "These look like leftover code checkouts but contain live DB / file state."
   warn "Any 'rm -rf' on parent paths like 'deploy/ethora-backend' or"
-  warn "'deploy/ejabberd-docker' would wipe Mongo/MinIO/MySQL/Redis data."
+  warn "'deploy/ejabberd-docker' would wipe Mongo/MinIO/PostgreSQL/Redis data."
   warn ""
   warn "To migrate to safer paths under \$ROOT_DIR/data/ (recommended):"
   warn "  sudo deploy/scripts/migrate-data-paths.sh --dry-run    # preview"
@@ -666,6 +667,7 @@ abort_if_stateful_mounts_will_drift() {
   check_one deploy-mongo-1        /data/db        "${MONGO_DATA_DIR:-${BACKEND_DATA_DIR:-./ethora-backend/infra/docker/data}/mongo}"
   check_one deploy-minio-1        /data           "${MINIO_DATA_DIR:-${BACKEND_DATA_DIR:-./ethora-backend/infra/docker/data}/minio}"
   check_one deploy-redis-server-1 /data           "${REDIS_DATA_DIR:-${BACKEND_DATA_DIR:-./ethora-backend/infra/docker/data}/redis}"
+  check_one deploy-postgres-1     /var/lib/postgresql/data "${POSTGRES_DATA_DIR:-}"
   check_one deploy-mysql-1        /var/lib/mysql  "${MYSQL_DATA_DIR:-${EJABBERD_DIR:-./ejabberd-docker}/docker-data/my-sql}"
 
   if [ "${#violations[@]}" -gt 0 ]; then
@@ -680,7 +682,7 @@ abort_if_stateful_mounts_will_drift() {
     echo "" >&2
     echo "[ERROR] To resolve, either:" >&2
     echo "[ERROR]   (a) Move the data from the running path to the desired path, OR" >&2
-    echo "[ERROR]   (b) Set the explicit per-service var (e.g. MYSQL_DATA_DIR) in" >&2
+    echo "[ERROR]   (b) Set the explicit per-service var (e.g. POSTGRES_DATA_DIR) in" >&2
     echo "[ERROR]       deploy/.deploy.env to match where the data currently lives." >&2
     exit 1
   fi
@@ -1382,7 +1384,7 @@ if ! EJABBERD_CONFIG_TEMPLATE="$EJABBERD_CONFIG_TEMPLATE" bash "$RUNTIME_DEPLOY_
 fi
 # Never let docker recreate or restart the chat server on a config that is not
 # this install's (the repository default, a half-rendered file): the
-# 2026-11-20 outage was exactly that, 38 minutes of "Access denied" to MySQL.
+# 2026-11-20 outage was exactly that, 38 minutes of "Access denied" to the database.
 if ! bash "$RUNTIME_DEPLOY_DIR/scripts/check-ejabberd-config.sh" "$EJABBERD_LIVE_CONFIG" "$EJABBERD_CONFIG_TEMPLATE"; then
   echo "[ERROR] $EJABBERD_LIVE_CONFIG is not the rendered config of this install; stopping before docker touches the chat server." >&2
   exit 1
@@ -1440,6 +1442,30 @@ if [ -f "$RUNTIME_DEPLOY_DIR/docker-compose.enterprise.yml" ]; then
   # xmpp container fail to start with "not a directory" and nothing else
   # repairs it (see ejabberd_volume_maintenance).
   ejabberd_volume_maintenance keep
+
+  # ejabberd's database is PostgreSQL (the postgres service) since this release.
+  # Bring it up first and check it (scripts/ensure-ejabberd-postgres.sh: answers,
+  # role password = POSTGRES_PASSWORD, schema present), then, once per install,
+  # copy the data of the MySQL server earlier releases ran into it
+  # (compose/scripts/migrate-ejabberd-mysql-to-postgres.sh). The copy starts the mysql
+  # service under its profile, stops xmpp for its duration (the only downtime)
+  # and removes the mysql container afterwards; a MySQL data directory that is
+  # absent or already copied costs nothing. A failure stops the update here,
+  # before xmpp is recreated on the new config: run update.sh again (the copy
+  # starts over) or roll back to the previous release, which runs on the
+  # untouched MySQL data.
+  compose -f "$RUNTIME_DEPLOY_DIR/docker-compose.enterprise.yml" up -d postgres \
+    || { echo "[ERROR] PostgreSQL (the postgres service) did not start; stopping before the chat server is touched." >&2; exit 1; }
+  if ! bash "$RUNTIME_DEPLOY_DIR/scripts/ensure-ejabberd-postgres.sh"; then
+    echo "[ERROR] PostgreSQL is not ready for ejabberd (see above); stopping before the chat server is touched." >&2
+    exit 1
+  fi
+  if ! bash "$RUNTIME_DEPLOY_DIR/compose/scripts/migrate-ejabberd-mysql-to-postgres.sh" \
+       --compose-file "$RUNTIME_DEPLOY_DIR/docker-compose.enterprise.yml" --mysql-data "${MYSQL_DATA_DIR:-}"; then
+    echo "[ERROR] The copy of ejabberd's MySQL data into PostgreSQL did not complete; the chat server is stopped." >&2
+    echo "[ERROR] Run update.sh again (the copy starts over), or roll back to the previous release (its mysql service runs on the untouched data)." >&2
+    exit 1
+  fi
 
   compose -f "$RUNTIME_DEPLOY_DIR/docker-compose.enterprise.yml" "${COMPOSE_PROFILES[@]}" up -d
 
@@ -1504,15 +1530,6 @@ if [ -f "$RUNTIME_DEPLOY_DIR/docker-compose.enterprise.yml" ]; then
       [ "$crawler_ok" = "true" ] && { echo "${crawler_image_hash}|${crawler_code_hash}" >"$crawler_stamp" 2>/dev/null || true; }
     fi
   fi
-fi
-
-# ejabberd keeps its MUC rooms in MySQL; make sure the index prefixes are wide
-# enough for Ethora's 1:1 room names (scripts/ensure-ejabberd-sql-schema.sh,
-# idempotent, online). Runs before the data migrations below, which recreate
-# the rooms that were lost while the prefix was too short.
-if [ -f "$RUNTIME_DEPLOY_DIR/scripts/ensure-ejabberd-sql-schema.sh" ]; then
-  bash "$RUNTIME_DEPLOY_DIR/scripts/ensure-ejabberd-sql-schema.sh" \
-    || warn "ejabberd MySQL schema check failed (non-fatal); re-run: sudo bash $RUNTIME_DEPLOY_DIR/scripts/ensure-ejabberd-sql-schema.sh"
 fi
 
 if [ "${AI_SERVICE_ENABLED:-false}" == "true" ] && [ -f "$RUNTIME_DEPLOY_DIR/scripts/setup-ai-postgres.sh" ]; then

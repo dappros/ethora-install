@@ -1,7 +1,7 @@
 # Ethora.com platform, copyright: Dappros Ltd (c) 2026, all rights reserved
 #
 # Vector collects logs from two places:
-#   - every docker container on the host (ejabberd, mongo, mysql, minio, ...)
+#   - every docker container on the host (ejabberd, mongo, postgres, minio, ...)
 #   - the pm2 log files of the Node services (backend, backend-jobs, push, ...)
 #
 # Stream fields stay few and low-cardinality on purpose:

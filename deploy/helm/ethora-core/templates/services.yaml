@@ -11,8 +11,8 @@ spec:
   ports:
     - { name: http, port: 5280, targetPort: 5280 }
 ---
-# ejabberd with the Ethora modules. One replica: its state is in MySQL, and
-# the image is not set up for an ejabberd cluster.
+# ejabberd with the Ethora modules. One replica: its state is in PostgreSQL,
+# and the image is not set up for an ejabberd cluster.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -32,8 +32,36 @@ spec:
       {{- include "ethora.podCommon" . | nindent 6 }}
       initContainers:
         {{- include "ethora.renderInit" (dict "root" .) | nindent 8 }}
-        {{- $mysqlHost := ternary (printf "%s-mysql" $fn) .Values.external.mysql.host .Values.mysql.enabled }}
-        {{- include "ethora.waitFor" (dict "root" . "name" "mysql" "host" $mysqlHost "port" (ternary 3306 .Values.external.mysql.port .Values.mysql.enabled)) | nindent 8 }}
+        {{- $pgHost := ternary (printf "%s-postgres" $fn) .Values.external.postgres.host .Values.postgres.enabled }}
+        {{- $pgPort := ternary 5432 .Values.external.postgres.port .Values.postgres.enabled }}
+        {{- include "ethora.waitFor" (dict "root" . "name" "postgres" "host" $pgHost "port" $pgPort) | nindent 8 }}
+        {{- $bundledMysql := ne (include "ethora.mysqlKept" .) "" }}
+        {{- if or $bundledMysql .Values.external.mysql.host }}
+        # The one-time copy of ejabberd's database from the MySQL of chart
+        # releases before PostgreSQL (the compose bundle's
+        # scripts/migrate-ejabberd-mysql-to-postgres.sh, in the compose-init
+        # image with the mysql and psql clients): table by table, row counts
+        # compared, success recorded in PostgreSQL, after which it ends at once
+        # on every later start. Rendered only while that MySQL exists.
+        - name: postgres-migrate
+          image: {{ include "ethora.image" (dict "root" . "name" "composeInit") }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: ["bash", "/ethora/scripts/migrate-ejabberd-mysql-to-postgres.sh", "--schema", "/ethora-dist/pg.sql",
+                    "--mysql-user", {{ ternary "root" .Values.external.mysql.user $bundledMysql | quote }}]
+          env:
+            - { name: MYSQL_HOST, value: {{ ternary (printf "%s-mysql" $fn) .Values.external.mysql.host $bundledMysql | quote }} }
+            - { name: MYSQL_TCP_PORT, value: {{ ternary 3306 .Values.external.mysql.port $bundledMysql | toString | quote }} }
+            - name: MYSQL_PWD
+              valueFrom: { secretKeyRef: { name: {{ include "ethora.secretName" . }}, key: MYSQL_ROOT_PASSWORD, optional: true } }
+            - { name: PGHOST, value: {{ $pgHost | quote }} }
+            - { name: PGPORT, value: {{ $pgPort | toString | quote }} }
+            - { name: PGUSER, value: {{ ternary "ejabberd" .Values.external.postgres.user .Values.postgres.enabled | quote }} }
+            - { name: PGDATABASE, value: {{ ternary "ejabberd" .Values.external.postgres.database .Values.postgres.enabled | quote }} }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: {{ include "ethora.secretName" . }}, key: POSTGRES_PASSWORD } }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+        {{- end }}
       containers:
         - name: xmpp
           image: {{ include "ethora.image" (dict "root" . "name" "xmpp") }}

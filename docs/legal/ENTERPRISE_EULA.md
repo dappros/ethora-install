@@ -93,7 +93,7 @@ in this agreement limits liability that cannot be limited by law.
 ## 9. Open-source components
 
 The Software includes or depends on open-source software, including ejabberd
-(GNU GPL v2), MongoDB, MySQL,
+(GNU GPL v2), MongoDB, PostgreSQL,
 Redis, MinIO, Node.js and the packages listed in the third-party notices file
 shipped with the Software and published at
 https://ethora.com/legal/third-party-notices. Those components are licensed under their own

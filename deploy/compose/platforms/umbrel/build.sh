@@ -57,6 +57,8 @@ render_into() { # render_into <dir>
       | .services.xmpp.image = strenv(ETHORA_XMPP_IMAGE)
       | .services.mongo.image = strenv(MONGO_IMAGE)
       | .services["mongo-init"].image = strenv(MONGO_IMAGE)
+      | .services.postgres.image = strenv(POSTGRES_IMAGE)
+      | .services["postgres-migrate"].image = strenv(ETHORA_COMPOSE_INIT_IMAGE)
       | .services.mysql.image = strenv(MYSQL_IMAGE)
       | .services.redis.image = strenv(REDIS_IMAGE)
       | .services.minio.image = strenv(MINIO_IMAGE)
@@ -76,6 +78,7 @@ render_into() { # render_into <dir>
           "SECRET_FOR_FILES_ENCRYPTION": "${APP_ETHORA_SECRET_FOR_FILES_ENCRYPTION}",
           "XMPP_ADMIN_PASSWORD": "${APP_ETHORA_XMPP_ADMIN_PASSWORD}",
           "INTERNAL_REQUESTS_SECRET": "${APP_ETHORA_INTERNAL_REQUESTS_SECRET}",
+          "POSTGRES_PASSWORD": "${APP_ETHORA_POSTGRES_PASSWORD}",
           "MYSQL_ROOT_PASSWORD": "${APP_ETHORA_MYSQL_ROOT_PASSWORD}",
           "MINIO_ROOT_USER": "${APP_ETHORA_MINIO_ROOT_USER}",
           "MINIO_ROOT_PASSWORD": "${APP_ETHORA_MINIO_ROOT_PASSWORD}"

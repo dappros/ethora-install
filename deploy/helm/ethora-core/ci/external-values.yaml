@@ -9,10 +9,11 @@ admin:
 # What each service must be:
 #   MongoDB  a replica set (Atlas, DocumentDB with its limits, a self-managed
 #            rs); any connection string mongoose accepts.
-#   MySQL    8.x with a database named ejabberd_db that the user can create
-#            tables in. ejabberd creates its schema on first start; to load
-#            it yourself use mysql2.sql from the ethora-xmpp image
-#            (/ethora-dist/mysql2.sql).
+#   PostgreSQL  16, a database and a role that owns it (both named ejabberd
+#            below; any names do). ejabberd creates its own tables on first
+#            start; the Ethora modules' table comes with pg.sql of the
+#            ethora-xmpp image (/ethora-dist/pg.sql), so load that file once
+#            instead: psql -f pg.sql.
 #   Redis    reachable without a password (the API does not send one), e.g.
 #            a private-network instance.
 #   Storage  S3-compatible over plain HTTP from inside the cluster (the API
@@ -23,7 +24,7 @@ admin:
 # manifests are checked in CI (helm template).
 mongo:
   enabled: false
-mysql:
+postgres:
   enabled: false
 redis:
   enabled: false
@@ -34,10 +35,11 @@ external:
   mongo:
     uri: "mongodb+srv://ethora:CHANGE_ME@cluster0.example.mongodb.net/ethora_prod?retryWrites=true&w=majority"
     chatUri: "mongodb+srv://ethora:CHANGE_ME@cluster0.example.mongodb.net/chat_archive?retryWrites=true&w=majority"
-  mysql:
-    host: mysql.internal.example.com
-    port: 3306
+  postgres:
+    host: postgres.internal.example.com
+    port: 5432
     user: ejabberd
+    database: ejabberd
   redis:
     host: redis.internal.example.com
     port: 6379
@@ -46,7 +48,7 @@ external:
     port: 9000
 
 secrets:
-  # The passwords of the managed MySQL user and the storage credentials.
-  mysqlRootPassword: CHANGE_ME
+  # The passwords of the managed PostgreSQL role and the storage credentials.
+  postgresPassword: CHANGE_ME
   minioRootUser: CHANGE_ME
   minioRootPassword: CHANGE_ME

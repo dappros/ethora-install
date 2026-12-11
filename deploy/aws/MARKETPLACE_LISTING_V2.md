@@ -14,7 +14,7 @@ Deploy a self-hosted chat and messaging server in five minutes and keep every me
 
 ## Run your own chat and messaging server on AWS
 
-Ethora Core is a self-hosted chat and messaging platform: you own the data, the infrastructure and the user experience. This AMI deploys the complete stack on a single EC2 instance: the API, the web chat and admin panel, XMPP messaging (ejabberd with the Ethora modules), and the databases it needs (MongoDB, MySQL, Redis, MinIO object storage), with TLS certificates from Let's Encrypt.
+Ethora Core is a self-hosted chat and messaging platform: you own the data, the infrastructure and the user experience. This AMI deploys the complete stack on a single EC2 instance: the API, the web chat and admin panel, XMPP messaging (ejabberd with the Ethora modules), and the databases it needs (MongoDB, PostgreSQL, Redis, MinIO object storage), with TLS certificates from Let's Encrypt.
 
 ### Running in five minutes
 

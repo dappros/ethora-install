@@ -1,14 +1,15 @@
 #!/bin/bash
 #
 # Checks that an ejabberd config file is the rendered one of this install and
-# not the repository default: the SQL password is the install's MySQL root
-# password and the XMPP host is the install's domain. update.sh runs it after
+# not the repository default: the SQL password is the install's PostgreSQL
+# password, the database type is PostgreSQL and the XMPP host is the install's
+# domain. update.sh runs it after
 # the render and refuses to touch the chat server when it fails: on prod,
 # 2026-11-20, a render that had failed unnoticed left the default in place and
-# the recreated chat server could not log in to MySQL for 38 minutes.
+# the recreated chat server could not log in to its database for 38 minutes.
 #
 #   check-ejabberd-config.sh <config> [template]
-#   env: XMPP_DOMAIN (required), MYSQL_ROOT_PASSWORD (checked when set)
+#   env: XMPP_DOMAIN (required), POSTGRES_PASSWORD (checked when set)
 #
 # The template, when given, is the repository default the config was rendered
 # from: a config still carrying its password is refused too. No password is
@@ -33,8 +34,12 @@ if [ ! -s "$cfg" ]; then
   problems+=("$cfg is missing or empty")
 else
   pw="$(yaml_value sql_password "$cfg")"
-  if [ -n "${MYSQL_ROOT_PASSWORD:-}" ] && [ "$pw" != "$MYSQL_ROOT_PASSWORD" ]; then
-    problems+=("sql_password is not the install's MySQL root password (MYSQL_ROOT_PASSWORD in deploy/.deploy.env)")
+  if [ -n "${POSTGRES_PASSWORD:-}" ] && [ "$pw" != "$POSTGRES_PASSWORD" ]; then
+    problems+=("sql_password is not the install's PostgreSQL password (POSTGRES_PASSWORD in deploy/.deploy.env)")
+  fi
+  sql_type="$(yaml_value sql_type "$cfg")"
+  if [ "$sql_type" != "pgsql" ]; then
+    problems+=("sql_type is '${sql_type:-unset}', not pgsql: ejabberd runs on PostgreSQL (the postgres service) since this release")
   fi
   if [ -n "$tpl" ] && [ -s "$tpl" ]; then
     tpl_pw="$(yaml_value sql_password "$tpl")"

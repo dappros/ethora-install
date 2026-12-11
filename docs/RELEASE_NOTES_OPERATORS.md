@@ -14,6 +14,38 @@ default is not what you want.
 
 ## 2610 (development line, September 2026)
 
+**ejabberd's database moves from MySQL to PostgreSQL.** The chat server's data
+(accounts, rosters, rooms, message archive) now lives in a PostgreSQL 16 server:
+the `postgres` service, the pgvector image the AI module already runs, so a
+later release can put both on one server. MySQL is no longer part of a new
+install. An existing install is converted once, by the update itself:
+`update.sh` starts the new PostgreSQL next to the old MySQL, stops ejabberd,
+copies every table (row counts compared, the result recorded in PostgreSQL)
+and starts ejabberd on PostgreSQL. The chat server is down for the copy only,
+seconds to a few minutes depending on the size of the message archive
+(`deploy/compose/scripts/migrate-ejabberd-mysql-to-postgres.sh --help`
+describes it; `--dry-run` shows the plan). In `deploy.yml`,
+`databases.postgres` (`port`, default 5432 on loopback, and `password`,
+generated) replaces `databases.mysql`; the old key is read for the copy and may
+be removed afterwards. `deploy/.deploy.env` gains `POSTGRES_PASSWORD`,
+`POSTGRES_PORT` and `POSTGRES_DATA_DIR` (default `<DATA_DIR>/postgres`); the
+`MYSQL_*` lines stay as they are. Backups: `export-stateful-snapshots.sh` now
+writes `ejabberd.dump` (`pg_dump -Fc`) instead of `ejabberd_db.sql`, restored
+with `pg_restore` (runbooks updated). Rollback: the MySQL data is only read, so
+checking out the previous release and running `update.sh` runs on it
+untouched; after a rollback that ran on MySQL for a while, the next update
+copies again only when told to (`--force`, see the script's header). Once the
+release has soaked, the MySQL data directory (`MYSQL_DATA_DIR`) can be
+deleted; the next release removes the `mysql` service, which this one keeps
+under the compose profile `mysql-migration` for the copy only. Compose bundle,
+marketplace images, Umbrel, CasaOS, Coolify, Dokploy, Portainer: the same copy
+runs inside the stack (`postgres-migrate`, a one-shot that `docker compose up`
+runs before ejabberd); MySQL keeps running next to PostgreSQL for this release
+so a rollback still finds it, and `docker volume rm <project>_mysql` frees
+the space after the next release. Helm: see the chart's README, Upgrading from
+MySQL. Cloudron: the `postgresql` addon is added and the MySQL addon's data
+copied on the first start; the MySQL addon goes with the next package version.
+
 **Every Node service runs with a heap cap and a memory restart limit.** The
 processes the installer starts with pm2 now get a V8 heap ceiling
 (`--max-old-space-size`) and a pm2 restart limit (`--max-memory-restart`):

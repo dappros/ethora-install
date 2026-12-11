@@ -1,20 +1,20 @@
 # Stateful Snapshot Migration
 
-Restoring a MongoDB archive plus an ejabberd MySQL dump into a newer deploy target (QA rehearsals, staging clones).
+Restoring a MongoDB archive plus an ejabberd PostgreSQL dump into a newer deploy target (QA rehearsals, staging clones).
 
-For QA/staging rehearsals where you restore an existing MongoDB archive plus an Ejabberd MySQL dump into a newer deploy target, use the helper below to prepare a migration pack before import:
+For QA/staging rehearsals where you restore an existing MongoDB archive plus an Ejabberd PostgreSQL dump into a newer deploy target, use the helper below to prepare a migration pack before import:
 
 ```bash
 cd deploy
 ./scripts/prepare-stateful-migration.sh \
   --mongo-archive /path/to/dev_YYYYMMDDTHHMMSSZ.archive \
-  --ejabberd-sql /path/to/ejabberd_db.sql
+  --ejabberd-sql /path/to/ejabberd.sql
 ```
 
 Prerequisites and input expectations:
 
 - `binutils` must be installed because the helper uses `strings` to inspect MongoDB archives.
-- The Ejabberd dump must be a plain text `.sql` file, not a compressed `.sql.gz`. Decompress first if needed.
+- The ejabberd dump must be plain SQL text. The export writes pg_dump's custom format (`ejabberd.dump`); convert it first: `pg_restore --clean --if-exists --no-owner --no-acl -f ejabberd.sql ejabberd.dump`.
 - The helper reads target domains from `deploy/config/deploy.yml`, but you can override them per run when rehearsing a different target.
 
 This generates a timestamped directory under `deploy/generated/stateful-migration/` containing:
@@ -22,7 +22,7 @@ This generates a timestamped directory under `deploy/generated/stateful-migratio
 - `migration-plan.md` - what should be rewritten vs left historical
 - `migration-map.env` - target domain map derived from `deploy.yml`
 - `mongo-post-restore.js` - run after `mongorestore`
-- `ejabberd-post-import.sql` - run after importing `ejabberd_db.sql`
+- `ejabberd-post-import.sql` - run after importing the ejabberd dump
 - `ejabberd-cleanup.sql` - optional cleanup helpers for QA clones
 - optional AI Postgres restore guidance when you pass `--ai-postgres-dump`
 
@@ -36,7 +36,7 @@ cd deploy
 That creates a timestamped directory under `deploy/generated/stateful-exports/` containing:
 
 - `mongo.archive`
-- `ejabberd_db.sql`
+- `ejabberd.dump` (pg_dump custom format)
 - `ai_service_embeddings.dump` when AI Postgres is enabled
 - `export-manifest.env`
 
@@ -45,7 +45,7 @@ If you want an already-rewritten SQL dump copy for Ejabberd as part of the same 
 ```bash
 ./scripts/prepare-stateful-migration.sh \
   --mongo-archive /path/to/dev_YYYYMMDDTHHMMSSZ.archive \
-  --ejabberd-sql /path/to/ejabberd_db.sql \
+  --ejabberd-sql /path/to/ejabberd.sql \
   --rewrite-ejabberd-dump
 ```
 
@@ -96,7 +96,8 @@ SSH_KEY="$HOME/.ssh/id_rsa"
 MONO_REPO="$HOME/ethora-monoserver"
 EXPORT_DIR="/path/to/stateful-export"
 MONGO_ARCHIVE="$EXPORT_DIR/mongo.archive"
-EJABBERD_SQL="$EXPORT_DIR/ejabberd_db.sql"
+pg_restore --clean --if-exists --no-owner --no-acl -f "$EXPORT_DIR/ejabberd.sql" "$EXPORT_DIR/ejabberd.dump"
+EJABBERD_SQL="$EXPORT_DIR/ejabberd.sql"
 AI_POSTGRES_DUMP="$EXPORT_DIR/ai_service_embeddings.dump"
 
 cd "$MONO_REPO"
@@ -166,15 +167,12 @@ git submodule update --init --recursive
 
 cd ~/stateful-migration
 MONGO_FILE="$(ls -1 *.archive | head -n 1)"
-MYSQL_FILE="$(ls -1 *.sql | rg 'ejabberd' | head -n 1)"
-AI_PG_DUMP_FILE="$(ls -1 *.dump 2>/dev/null | head -n 1 || true)"
+EJABBERD_DUMP="$(ls -1 *.dump | rg 'ejabberd' | head -n 1)"
+AI_PG_DUMP_FILE="$(ls -1 *.dump 2>/dev/null | rg -v 'ejabberd' | head -n 1 || true)"
 PACK_TGZ="$(ls -1t chat-example-*.tar.gz | head -n 1)"
 tar -xzf "$PACK_TGZ"
 PACK_DIR="$HOME/stateful-migration/${PACK_TGZ%.tar.gz}"
-RESTORE_SQL="$HOME/stateful-migration/$MYSQL_FILE"
-if [ -f "$PACK_DIR/ejabberd_db.rewritten.sql" ]; then
-  RESTORE_SQL="$PACK_DIR/ejabberd_db.rewritten.sql"
-fi
+RESTORE_SQL="$PACK_DIR/ejabberd.rewritten.sql"   # present when the pack was prepared with --rewrite-ejabberd-dump
 
 cd ~/ethora-install-shared/deploy
 sudo ./scripts/install.sh --reset
@@ -188,36 +186,22 @@ cat "$HOME/stateful-migration/$MONGO_FILE" | \
 docker-compose -f docker-compose.enterprise.yml exec -T mongo \
   mongosh --quiet "$MONGO_DB" < "$PACK_DIR/mongo-post-restore.js"
 
-docker-compose -f docker-compose.enterprise.yml exec -T mysql \
-  mysql -uroot -p"$MYSQL_ROOT_PASSWORD" ejabberd_db < "$RESTORE_SQL"
+if [ -f "$RESTORE_SQL" ]; then
+  docker-compose -f docker-compose.enterprise.yml exec -T postgres \
+    psql -v ON_ERROR_STOP=1 -q -U ejabberd -d ejabberd < "$RESTORE_SQL"
+else
+  docker-compose -f docker-compose.enterprise.yml exec -T postgres \
+    pg_restore -U ejabberd -d ejabberd --clean --if-exists --no-owner --no-acl < "$HOME/stateful-migration/$EJABBERD_DUMP"
+fi
 
-docker-compose -f docker-compose.enterprise.yml exec -T mysql \
-  mysql -uroot -p"$MYSQL_ROOT_PASSWORD" ejabberd_db < "$PACK_DIR/ejabberd-post-import.sql"
+docker-compose -f docker-compose.enterprise.yml exec -T postgres \
+  psql -v ON_ERROR_STOP=1 -U ejabberd -d ejabberd < "$PACK_DIR/ejabberd-post-import.sql"
 
 if [ -n "$AI_PG_DUMP_FILE" ]; then
   [ -n "${AI_PG_URL:-}" ] || { echo "AI_PG_URL is not set in .deploy.env"; exit 1; }
   pg_restore -d "$AI_PG_URL" --clean --if-exists --no-owner --no-acl \
     "$HOME/stateful-migration/$AI_PG_DUMP_FILE"
 fi
-
-docker-compose -f docker-compose.enterprise.yml exec -T mysql \
-  mysql -uroot -p"$MYSQL_ROOT_PASSWORD" ejabberd_db <<'SQL'
-SET @needs_type := (
-  SELECT COUNT(*)
-  FROM information_schema.columns
-  WHERE table_schema = 'ejabberd_db'
-    AND table_name = 'users'
-    AND column_name = 'type'
-);
-SET @sql := IF(
-  @needs_type = 0,
-  "ALTER TABLE users ADD COLUMN type VARCHAR(16) NOT NULL DEFAULT 'scram' AFTER password",
-  "SELECT 1"
-);
-PREPARE stmt FROM @sql;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
-SQL
 
 ./scripts/setup-ejabberd-config.sh
 docker-compose -f docker-compose.enterprise.yml restart xmpp
@@ -244,11 +228,11 @@ After the restore completes:
 8. Run sanity scans to confirm old runtime domains are no longer present in restored live config/state:
 
 ```bash
-docker-compose -f docker-compose.enterprise.yml exec -T mysql \
-  mysql -N -uroot -p"$MYSQL_ROOT_PASSWORD" ejabberd_db <<'SQL'
-SELECT 'muc_room.host', COUNT(*) FROM muc_room WHERE host REGEXP 'ethoradev\\.com|xmpp\\.ethora\\.com'
+docker-compose -f docker-compose.enterprise.yml exec -T postgres \
+  psql -qAt -U ejabberd -d ejabberd <<'SQL'
+SELECT 'muc_room.host', count(*) FROM muc_room WHERE host ~ 'ethoradev\.com|xmpp\.ethora\.com'
 UNION ALL
-SELECT 'users.username', COUNT(*) FROM users WHERE username REGEXP 'ethoradev\\.com|xmpp\\.ethora\\.com';
+SELECT 'users.username', count(*) FROM users WHERE username ~ 'ethoradev\.com|xmpp\.ethora\.com';
 SQL
 
 docker-compose -f docker-compose.enterprise.yml exec -T mongo \

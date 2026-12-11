@@ -62,6 +62,12 @@ x-file-frontend-start: &file-frontend-start
   target: /ethora/scripts/frontend-start.sh
   read_only: true
   @content scripts/frontend-start.sh
+x-file-migrate: &file-migrate
+  type: bind
+  source: ./scripts/migrate-ejabberd-mysql-to-postgres.sh
+  target: /ethora/scripts/migrate-ejabberd-mysql-to-postgres.sh
+  read_only: true
+  @content scripts/migrate-ejabberd-mysql-to-postgres.sh
 x-file-backend-template: &file-backend-template
   type: bind
   source: ./templates/backend.env.template
@@ -115,6 +121,9 @@ services:
       - SECRET_FOR_FILES_ENCRYPTION=${SERVICE_HEX_64_FILESKEY}:${SERVICE_HEX_32_FILESIV}
       - XMPP_ADMIN_PASSWORD=${SERVICE_PASSWORD_XMPPADMIN}
       - INTERNAL_REQUESTS_SECRET=${SERVICE_PASSWORD_INTERNAL}
+      - POSTGRES_PASSWORD=${SERVICE_PASSWORD_POSTGRES}
+      # The MySQL password of installs from before PostgreSQL, for the one-time
+      # copy of that database (postgres-migrate); unused on a new install.
       - MYSQL_ROOT_PASSWORD=${SERVICE_PASSWORD_MYSQL}
       - MINIO_ROOT_USER=${SERVICE_USER_MINIO}
       - MINIO_ROOT_PASSWORD=${SERVICE_PASSWORD_MINIO}
@@ -123,8 +132,8 @@ services:
         source: config
         target: /out/config
       - type: volume
-        source: mysql-initdb
-        target: /out/mysql-initdb
+        source: postgres-initdb
+        target: /out/postgres-initdb
       - *file-render-config
       - *file-backend-template
       - *file-frontend-template
@@ -153,25 +162,65 @@ services:
         condition: service_healthy
     restart: "no"
 
-  mysql:
-    image: mysql:8.1.0
-    command: ["--default-authentication-plugin=mysql_native_password"]
+  postgres:
+    # ejabberd's database; the schema (pg.sql, staged by config) is loaded on
+    # the first start of an empty volume.
+    image: pgvector/pgvector:pg16
     environment:
-      - MYSQL_ROOT_PASSWORD=${SERVICE_PASSWORD_MYSQL}
-      - MYSQL_ROOT_HOST=%
+      - POSTGRES_USER=ejabberd
+      - POSTGRES_DB=ejabberd
+      - POSTGRES_PASSWORD=${SERVICE_PASSWORD_POSTGRES}
     volumes:
-      - mysql:/var/lib/mysql
-      - mysql-initdb:/docker-entrypoint-initdb.d:ro
+      - postgres:/var/lib/postgresql/data
+      - postgres-initdb:/docker-entrypoint-initdb.d:ro
     depends_on:
       config:
         condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ejabberd -d ejabberd"]
       interval: 10s
       timeout: 5s
       retries: 30
       start_period: 30s
+
+  mysql:
+    # The database of installs from before PostgreSQL, kept for one release:
+    # postgres-migrate copies it into postgres on the first start of this
+    # release. Exits at once on a volume without that database (new installs).
+    image: mysql:8.1.0
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        [ -d /var/lib/mysql/ejabberd_db ] || { echo "no MySQL database in this volume: nothing to run"; exit 0; }
+        exec docker-entrypoint.sh mysqld --default-authentication-plugin=mysql_native_password --performance-schema=OFF
+    volumes:
+      - mysql:/var/lib/mysql
+    restart: on-failure
+
+  postgres-migrate:
+    # The one-time copy (scripts/migrate-ejabberd-mysql-to-postgres.sh); ends
+    # at once when it is recorded in postgres or there is no MySQL database.
+    image: docker.io/dappros/ethora-compose-init:2610
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        export MYSQL_HOST=mysql PGHOST=postgres PGUSER=ejabberd PGDATABASE=ejabberd
+        export MYSQL_PWD="$$(cat /ethora/config/mysql/root-password 2>/dev/null)" PGPASSWORD="$$(cat /ethora/config/postgres/password)"
+        exec bash /ethora/scripts/migrate-ejabberd-mysql-to-postgres.sh --mysql-data /mysql-data --schema /initdb/01-ejabberd.sql
+    volumes:
+      - *config-volume
+      - *file-migrate
+      - mysql:/mysql-data:ro
+      - postgres-initdb:/initdb:ro
+    depends_on:
+      config:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      mysql:
+        condition: service_started
+    restart: "no"
 
   redis:
     image: redis:7.4-alpine
@@ -214,8 +263,10 @@ services:
     depends_on:
       config:
         condition: service_completed_successfully
-      mysql:
+      postgres:
         condition: service_healthy
+      postgres-migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "test -f /tmp/ethora-admin-ready && /opt/ejabberd/bin/ejabberdctl status >/dev/null"]
@@ -291,9 +342,10 @@ services:
 
 volumes:
   mongo:
-  mysql:
+  postgres:
+  mysql:            # installs from before PostgreSQL; gone with the next release
   minio:
   redis:
   mongo-config:
   config:
-  mysql-initdb:
+  postgres-initdb:

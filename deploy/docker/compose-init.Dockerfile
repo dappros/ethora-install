@@ -16,6 +16,11 @@
 ARG XMPP_IMAGE=docker.io/dappros/ethora-xmpp:2610
 FROM ${XMPP_IMAGE}
 USER root
+# The one-time copy of an ejabberd database from MySQL into PostgreSQL
+# (deploy/compose/scripts/migrate-ejabberd-mysql-to-postgres.sh, run by the
+# postgres-migrate service of the bundle and the Helm chart) streams between
+# the two servers with their clients. Alpine's mariadb-client provides mysql.
+RUN apk add --no-cache bash mariadb-client postgresql16-client
 COPY deploy/compose/scripts/ /ethora/scripts/
 COPY deploy/compose/templates/ /ethora/templates/
 COPY deploy/compose/Caddyfile /ethora/Caddyfile

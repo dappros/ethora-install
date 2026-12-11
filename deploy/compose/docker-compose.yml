@@ -12,7 +12,7 @@
 #               and publishes the scripts every other service runs there
 #               (runs in the xmpp image, so the ejabberd template matches it)
 #   mongo-init  makes MongoDB a single-node replica set (idempotent)
-#   databases   mongo, mysql (ejabberd schema on first start), redis, minio
+#   databases   mongo, postgres (ejabberd schema on first start), redis, minio
 #   xmpp        ejabberd; registers admin@<xmpp host> on start
 #   api, jobs   the API image (HTTP API, cron + queue workers)
 #   init        first-boot steps through the API image's script mode (idempotent)
@@ -36,7 +36,7 @@
 #
 # Only caddy publishes ports (80, 443), plus the calls module's media ports
 # (coturn 3478 and its relay range, livekit 7881/tcp and its UDP range). Data lives in named volumes
-# ethora_mongo, ethora_mysql, ethora_minio, ethora_redis, ethora_caddy-data
+# ethora_mongo, ethora_postgres, ethora_minio, ethora_redis, ethora_caddy-data
 # (ethora_ai-postgres with the ai module), and secrets left out of .env are
 # generated into ethora_secrets.
 name: ethora
@@ -94,6 +94,7 @@ services:
       XMPP_ADMIN_PASSWORD: ${XMPP_ADMIN_PASSWORD:-}
       INTERNAL_REQUESTS_SECRET: ${INTERNAL_REQUESTS_SECRET:-}
       UPDATER_SECRET: ${UPDATER_SECRET:-}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
@@ -137,7 +138,7 @@ services:
       UPTIME_AUTH_USER: ${UPTIME_AUTH_USER:-admin}
     volumes:
       - config:/out/config
-      - mysql-initdb:/out/mysql-initdb
+      - postgres-initdb:/out/postgres-initdb
       - secrets:/out/secrets
       - ./scripts:/ethora/scripts:ro
       - ./templates:/ethora/templates:ro
@@ -174,27 +175,87 @@ services:
     restart: "no"
     <<: *logging
 
-  mysql:
-    image: mysql:8.1.0
-    command: ["--default-authentication-plugin=mysql_native_password"]
+  postgres:
+    # ejabberd's database (accounts, rosters, rooms, message archive). The
+    # pgvector image the ai module runs too; the schema (pg.sql from the xmpp
+    # image, staged by the config service) is loaded on the first start of an
+    # empty volume. The role and database are both named ejabberd.
+    image: ${POSTGRES_IMAGE:-docker.io/pgvector/pgvector:pg16}
     environment:
-      MYSQL_ROOT_PASSWORD_FILE: /ethora/config/mysql/root-password
-      # ejabberd connects as root from its own container (as on a host install).
-      MYSQL_ROOT_HOST: "%"
+      POSTGRES_USER: ejabberd
+      POSTGRES_DB: ejabberd
+      POSTGRES_PASSWORD_FILE: /ethora/config/postgres/password
     volumes:
-      - mysql:/var/lib/mysql
-      - mysql-initdb:/docker-entrypoint-initdb.d:ro
+      - postgres:/var/lib/postgresql/data
+      - postgres-initdb:/docker-entrypoint-initdb.d:ro
       - config:/ethora/config:ro
     depends_on:
       config:
         condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$(cat /ethora/config/mysql/root-password)\" --silent"]
+      # -h 127.0.0.1: the first start runs a socket-only server while it
+      # initialises; only the real one listens on TCP.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ejabberd -d ejabberd"]
       interval: 10s
       timeout: 5s
       retries: 30
       start_period: 30s
+    <<: *logging
+
+  mysql:
+    # The database ejabberd ran on before PostgreSQL, kept for one release: an
+    # install from before it still holds that database here, postgres-migrate
+    # (below) copies it into postgres on the first start of this release, and
+    # a rollback to the previous release finds it running. On a volume without
+    # that database (every new install) the container exits at once and stays
+    # exited. The next release removes this service; `docker volume rm
+    # ethora_mysql` then frees the space.
+    image: mysql:8.1.0
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        [ -d /var/lib/mysql/ejabberd_db ] || { echo "no MySQL database in this volume: nothing to run"; exit 0; }
+        exec docker-entrypoint.sh mysqld --default-authentication-plugin=mysql_native_password --performance-schema=OFF
+    volumes:
+      - mysql:/var/lib/mysql
+    restart: on-failure
+    <<: *logging
+
+  postgres-migrate:
+    # The one-time copy of the MySQL database above into postgres, on the
+    # first start of this release (scripts/migrate-ejabberd-mysql-to-postgres.sh:
+    # table by table, row counts compared, success recorded in postgres
+    # itself). Runs on every `up` like config and ends at once when the copy
+    # is recorded or the mysql volume holds no database; xmpp waits for it.
+    # The image is the config renderer's, which carries the mysql and psql
+    # clients. After a rollback that ran on MySQL again, copy once more:
+    #   docker compose stop xmpp
+    #   docker compose run --rm -e ETHORA_MIGRATE_FORCE=1 postgres-migrate
+    #   docker compose up -d
+    image: ${ETHORA_COMPOSE_INIT_IMAGE:-docker.io/dappros/ethora-compose-init:${ETHORA_TAG:-2610}}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        s=/ethora/config/scripts/migrate-ejabberd-mysql-to-postgres.sh
+        [ -f "$$s" ] || { echo "[postgres-migrate] no migration script in this release: nothing to do"; exit 0; }
+        export MYSQL_HOST=mysql PGHOST=postgres PGUSER=ejabberd PGDATABASE=ejabberd
+        export MYSQL_PWD="$$(cat /ethora/config/mysql/root-password 2>/dev/null)" PGPASSWORD="$$(cat /ethora/config/postgres/password)"
+        exec bash "$$s" --mysql-data /mysql-data --schema /initdb/01-ejabberd.sql $${ETHORA_MIGRATE_FORCE:+--force}
+    environment:
+      ETHORA_MIGRATE_FORCE: ${ETHORA_MIGRATE_FORCE:-}
+    volumes:
+      - config:/ethora/config:ro
+      - mysql:/mysql-data:ro
+      - postgres-initdb:/initdb:ro
+    depends_on:
+      config:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      mysql:
+        condition: service_started
+    restart: "no"
     <<: *logging
 
   redis:
@@ -243,8 +304,10 @@ services:
     depends_on:
       config:
         condition: service_completed_successfully
-      mysql:
+      postgres:
         condition: service_healthy
+      postgres-migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
       # Healthy once ejabberd runs AND the admin account is ensured, which is
@@ -756,7 +819,8 @@ services:
 volumes:
   # Your data. Survive `docker compose down`; `down -v` deletes them.
   mongo:
-  mysql:
+  postgres:
+  mysql:          # ejabberd's data from releases before PostgreSQL (kept for a rollback; copied into postgres by postgres-migrate)
   minio:
   redis:
   caddy-data:      # certificates and ACME account
@@ -768,6 +832,6 @@ volumes:
   # Regenerated on every start; safe to delete.
   mongo-config:
   config:
-  mysql-initdb:
+  postgres-initdb:
   caddy-config:
   widget:          # ai module: the rendered widget bundle

@@ -38,9 +38,9 @@ databases:
   mongo:
     port: 27017
     database: ethora_test
-  mysql:
-    port: 3306
-    root_password: root  # Simple password for local testing
+  postgres:
+    port: 5432
+    password: ejabberd  # Simple password for local testing
   redis:
     port: 6379
 

@@ -65,8 +65,92 @@ spec:
             storage: {{ .Values.mongo.persistence.size }}
 ---
 {{- end }}
+{{- /* --------------------------------------------------------- postgres */ -}}
+{{- if .Values.postgres.enabled }}
+{{- $c := dict "root" . "component" "postgres" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ethora.cname" $c }}
+  labels: {{- include "ethora.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "ethora.selectorLabels" $c | nindent 4 }}
+  ports:
+    - { name: postgres, port: 5432, targetPort: 5432 }
+---
+# ejabberd's database (accounts, rosters, rooms, message archive). The
+# pgvector image, as the ai module runs; the schema (pg.sql from the xmpp
+# image, staged by the config step) is loaded on the first start of an empty
+# volume. Role and database are both named ejabberd.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "ethora.cname" $c }}
+  labels: {{- include "ethora.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "ethora.cname" $c }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "ethora.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ethora.selectorLabels" $c | nindent 8 }}
+    spec:
+      {{- include "ethora.podCommon" . | nindent 6 }}
+      initContainers:
+        {{- include "ethora.renderInit" (dict "root" . "initdb" true) | nindent 8 }}
+      containers:
+        - name: postgres
+          image: {{ include "ethora.image" (dict "root" . "name" "postgres") }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          env:
+            - { name: POSTGRES_USER, value: ejabberd }
+            - { name: POSTGRES_DB, value: ejabberd }
+            - { name: POSTGRES_PASSWORD_FILE, value: /ethora/config/postgres/password }
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          # -h 127.0.0.1: the first start runs a socket-only server while it
+          # initialises; only the real one listens on TCP.
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "ejabberd", "-d", "ejabberd"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "ejabberd", "-d", "ejabberd"]
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources: {{- toYaml .Values.postgres.resources | nindent 12 }}
+          volumeMounts:
+            # subPath: a fresh cloud volume carries lost+found, which initdb
+            # refuses to run over.
+            - { name: data, mountPath: /var/lib/postgresql/data, subPath: postgres }
+            - { name: postgres-initdb, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
+            {{- include "ethora.configMount" . | nindent 12 }}
+      volumes:
+        {{- include "ethora.configVolume" . | nindent 8 }}
+        - name: postgres-initdb
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.postgres.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgres.persistence.size }}
+---
+{{- end }}
 {{- /* ------------------------------------------------------------ mysql */ -}}
-{{- if .Values.mysql.enabled }}
+{{- /* The database of installs from chart releases before PostgreSQL, kept
+       while its PVC exists (mysql.enabled: auto) so the xmpp pod's
+       postgres-migrate step can copy it; gone with the next release. */ -}}
+{{- if include "ethora.mysqlKept" . }}
 {{- $c := dict "root" . "component" "mysql" }}
 apiVersion: v1
 kind: Service
@@ -94,7 +178,7 @@ spec:
     spec:
       {{- include "ethora.podCommon" . | nindent 6 }}
       initContainers:
-        {{- include "ethora.renderInit" (dict "root" . "initdb" true) | nindent 8 }}
+        {{- include "ethora.renderInit" (dict "root" .) | nindent 8 }}
       containers:
         - name: mysql
           image: {{ include "ethora.image" (dict "root" . "name" "mysql") }}
@@ -122,12 +206,9 @@ spec:
             # subPath: a fresh cloud volume carries lost+found, which MySQL
             # refuses to initialise over.
             - { name: data, mountPath: /var/lib/mysql, subPath: mysql }
-            - { name: mysql-initdb, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
             {{- include "ethora.configMount" . | nindent 12 }}
       volumes:
         {{- include "ethora.configVolume" . | nindent 8 }}
-        - name: mysql-initdb
-          emptyDir: {}
   volumeClaimTemplates:
     - metadata:
         name: data

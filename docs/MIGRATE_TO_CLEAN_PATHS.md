@@ -15,7 +15,7 @@ Three directories, each with exactly one job:
 |---|---|---|---|
 | `SRC_DIR` | wherever you cloned/unpacked, e.g. `~/ethora-install-shared` | the git distribution you run `install.sh` / `update.sh` from | disposable, overwritten on every update |
 | `TARGET_DIR` | `$HOME/ethora` | the live install: code, builds, rendered config, what PM2 and nginx serve | rebuilt by deploys |
-| `DATA_DIR` | `$HOME/ethora-data` | all persistent data: `mongo`, `minio`, `mysql`, `redis` | never touched by a deploy |
+| `DATA_DIR` | `$HOME/ethora-data` | all persistent data: `mongo`, `minio`, `postgres`, `redis` | never touched by a deploy |
 
 The rule that matters: **data lives outside both trees.** The source tree is git
 managed and gets reset; the target tree is rsynced over. Anything stateful sitting
@@ -45,7 +45,7 @@ It prints the resolved plan and either passes or tells you exactly what is wrong
 Cross-check against what the containers actually mount, which is the ground truth:
 
 ```bash
-for c in deploy-mongo-1 deploy-minio-1 deploy-mysql-1 deploy-redis-server-1; do
+for c in deploy-mongo-1 deploy-minio-1 deploy-postgres-1 deploy-redis-server-1; do
   echo "$c: $(docker inspect $c --format '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}} {{end}}{{end}}')"
 done
 ```
@@ -62,7 +62,7 @@ sudo du -sh \
   "$ROOT_DIR"/data/* "$HOME"/ethora-data/* 2>/dev/null
 ```
 
-**Do this per service, not once.** Mongo, MinIO, MySQL and Redis are resolved
+**Do this per service, not once.** Mongo, MinIO, PostgreSQL and Redis are resolved
 independently, so one service can be on the right copy while another is on a stale
 one, and the mistake can point in different directions for different services.
 When two copies exist, the live one is whatever the container currently mounts.
@@ -77,7 +77,7 @@ B=~/backups; mkdir -p $B; TS=$(date +%Y%m%d-%H%M%S)
 DB=$(yq eval '.databases.mongo.database' deploy/config/deploy.yml)
 
 docker exec deploy-mongo-1 sh -c "mongodump --archive --gzip --db=$DB" > $B/mongo-$DB-$TS.archive.gz
-docker exec deploy-mysql-1 sh -c 'mysqldump -uroot -p$MYSQL_ROOT_PASSWORD --single-transaction --routines ejabberd_db' | gzip > $B/mysql-ejabberd_db-$TS.sql.gz
+docker exec deploy-postgres-1 pg_dump -U ejabberd -d ejabberd -Fc > $B/postgres-ejabberd-$TS.dump
 ```
 
 On a cloud host, take a volume snapshot too. It is the only backup that also
@@ -89,10 +89,10 @@ covers MinIO objects.
 pm2 stop all
 cd "$SRC_DIR/deploy"
 set -a; source .deploy.env; set +a
-docker compose -f docker-compose.enterprise.yml stop xmpp mysql mongo minio redis-server
+docker compose -f docker-compose.enterprise.yml stop xmpp postgres mongo minio redis-server
 ```
 
-Stop `xmpp` as well: ejabberd writes to MySQL.
+Stop `xmpp` as well: ejabberd writes to PostgreSQL.
 
 ## 4. Move the data
 
@@ -102,7 +102,7 @@ Substitute the paths your own inventory found on the left:
 DATA="$HOME/ethora-data"; mkdir -p "$DATA"
 sudo mv <current mongo path> "$DATA/mongo"
 sudo mv <current minio path> "$DATA/minio"
-sudo mv <current mysql path> "$DATA/mysql"      # note: dir is often named my-sql
+# (no PostgreSQL line: ejabberd's PostgreSQL data is created under $DATA/postgres from its first release)
 sudo mv <current redis path> "$DATA/redis"
 ```
 
@@ -133,7 +133,7 @@ the deploy would derive, which is the point:
 export DATA_DIR="/home/<user>/ethora-data"
 export MONGO_DATA_DIR="$DATA_DIR/mongo"
 export MINIO_DATA_DIR="$DATA_DIR/minio"
-export MYSQL_DATA_DIR="$DATA_DIR/mysql"
+export POSTGRES_DATA_DIR="$DATA_DIR/postgres"
 export REDIS_DATA_DIR="$DATA_DIR/redis"
 ```
 
@@ -154,7 +154,7 @@ Bring it back up and check the mounts moved with it:
 
 ```bash
 cd "$SRC_DIR/deploy"; set -a; source .deploy.env; set +a
-docker compose -f docker-compose.enterprise.yml up -d mongo minio redis-server mysql xmpp
+docker compose -f docker-compose.enterprise.yml up -d mongo minio redis-server postgres xmpp
 pm2 start all
 ```
 
@@ -163,8 +163,8 @@ Verify against the numbers you noted before the move. Counts, not sizes:
 ```bash
 docker exec deploy-mongo-1 mongosh --quiet "$DB" --eval \
   'print("apps="+db.apps.countDocuments({})+" users="+db.users.countDocuments({})+" chats="+db.chats.countDocuments({}))'
-docker exec deploy-mysql-1 sh -c 'mysql -uroot -p$MYSQL_ROOT_PASSWORD -N -e \
-  "select concat(\"archive=\",(select count(*) from ejabberd_db.archive),\" rooms=\",(select count(*) from ejabberd_db.muc_room))"'
+docker exec deploy-postgres-1 psql -qAt -U ejabberd -d ejabberd \
+  -c "select 'archive='||(select count(*) from archive)||' rooms='||(select count(*) from muc_room)"
 ```
 
 Then re-run the preflight from step 1. A clean plan with every service marked

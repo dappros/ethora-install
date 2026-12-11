@@ -36,7 +36,7 @@ grep -qE '^version: [0-9]{2}\.[0-9]{1,2}\.[0-9]+$' "$CHART/Chart.yaml" && ok "ch
 echo "# five hosts"
 H="$T/hosts.yaml"
 for kind in StatefulSet Deployment; do
-  for c in $( [ $kind = StatefulSet ] && echo "mongo mysql redis minio" || echo "api jobs frontend xmpp"); do
+  for c in $( [ $kind = StatefulSet ] && echo "mongo postgres redis minio" || echo "api jobs frontend xmpp"); do
     doc "$kind" "ethora-ethora-core-$c" "$H" | grep -q . && ok "$kind $c" || fail "$kind $c missing"
   done
 done
@@ -55,21 +55,28 @@ doc Ingress ethora-ethora-core-xmpp "$H" | grep -q 'proxy-read-timeout: "3600"' 
 grep -qiE 'centrifug|connection/websocket' "$H" && fail "nothing of Centrifugo rendered" || ok "nothing of Centrifugo rendered"
 S="$(doc ConfigMap ethora-ethora-core-settings "$H")"
 for kv in 'ETHORA_MONGO_URI: "mongodb://ethora-ethora-core-mongo:27017/ethora_prod?directConnection=true"' 'ETHORA_REDIS_HOST: "ethora-ethora-core-redis"' \
-          'ETHORA_MYSQL_HOST: "ethora-ethora-core-mysql"' 'ETHORA_MINIO_HOST: "ethora-ethora-core-minio"' 'ETHORA_API_URL: "http://ethora-ethora-core-api:8080"' \
+          'ETHORA_POSTGRES_HOST: "ethora-ethora-core-postgres"' 'ETHORA_POSTGRES_DATABASE: "ejabberd"' 'ETHORA_MINIO_HOST: "ethora-ethora-core-minio"' 'ETHORA_API_URL: "http://ethora-ethora-core-api:8080"' \
           'ETHORA_XMPP_URL: "http://ethora-ethora-core-xmpp:5280"' 'API_DOMAIN: "api.chat.example.com"' \
           'SECURE_FILES_DOMAIN: "secure-files.chat.example.com"'; do
   echo "$S" | grep -qF "$kv" && ok "settings: ${kv%%:*}" || fail "settings: $kv"
 done
 SEC="$(doc Secret ethora-ethora-core-secrets "$H")"
-[ "$(echo "$SEC" | grep -cE '^  [A-Z_]+: "')" = 13 ] && ok "secret: 13 keys generated" || fail "secret keys" "$(echo "$SEC" | grep -cE '^  [A-Z_]+: "')"
+[ "$(echo "$SEC" | grep -cE '^  [A-Z_]+: "')" = 14 ] && ok "secret: 14 keys generated" || fail "secret keys" "$(echo "$SEC" | grep -cE '^  [A-Z_]+: "')"
 echo "$SEC" | grep -q 'helm.sh/resource-policy: keep' && ok "secret kept on uninstall" || fail "secret resource-policy"
-MY="$(doc StatefulSet ethora-ethora-core-mysql "$H")"
-echo "$MY" | grep -q 'subPath: mysql' && echo "$MY" | grep -q MYSQL_ROOT_PASSWORD_FILE && ok "mysql: subPath data, password from file" || fail "mysql volume/password"
+PG="$(doc StatefulSet ethora-ethora-core-postgres "$H")"
+echo "$PG" | grep -q 'subPath: postgres' && echo "$PG" | grep -q POSTGRES_PASSWORD_FILE && echo "$PG" | grep -q 'mountPath: /out/postgres-initdb' \
+  && ok "postgres: subPath data, password from file, schema staged by the config step" || fail "postgres volume/password/initdb"
+doc StatefulSet ethora-ethora-core-mysql "$H" | grep -q . && fail "mysql rendered on a new install" || ok "no mysql on a new install (mysql.enabled: auto, no PVC)"
 XD="$(doc Deployment ethora-ethora-core-xmpp "$H")"
 echo "$XD" | grep -q 'value: "+Q 65536"' && ok "xmpp: Erlang port table capped" || fail "xmpp ERL_FLAGS"
+echo "$XD" | grep -q 'name: wait-postgres' && ! echo "$XD" | grep -q 'name: postgres-migrate' && ok "xmpp: waits for postgres, no MySQL copy on a new install" || fail "xmpp init containers" "$(echo "$XD" | grep -E '^        - name: ')"
+render -f "$CHART/ci/hosts-values.yaml" --set mysql.enabled=true > "$T/mysql.yaml" && MY="$(doc StatefulSet ethora-ethora-core-mysql "$T/mysql.yaml")" && echo "$MY" | grep -q 'subPath: mysql' \
+  && XM="$(doc Deployment ethora-ethora-core-xmpp "$T/mysql.yaml")" && echo "$XM" | grep -q 'name: postgres-migrate' && echo "$XM" | grep -q 'value: "ethora-ethora-core-mysql"' \
+  && echo "$XM" | grep -q 'key: MYSQL_ROOT_PASSWORD' && echo "$XM" | grep -q 'key: POSTGRES_PASSWORD' && echo "$XM" | grep -q '/ethora-dist/pg.sql' \
+  && ok "mysql.enabled=true: MySQL kept and the xmpp pod copies it into postgres first" || fail "mysql kept / postgres-migrate" "$(echo "$XM" | grep -E 'name: |value: ' | head -20)"
 grep -q 'name: ethora-ethora-core-init-1$' "$H" && ok "init Job named after the revision" || fail "init job name"
-for c in api jobs frontend xmpp mysql minio; do
-  kind=Deployment; case $c in mysql|minio) kind=StatefulSet ;; esac
+for c in api jobs frontend xmpp postgres minio; do
+  kind=Deployment; case $c in postgres|minio) kind=StatefulSet ;; esac
   doc "$kind" "ethora-ethora-core-$c" "$H" | grep -q 'ethora-compose-init:2610' || fail "$c renders its config with ethora-compose-init"
 done; ok "every consumer renders its config with ethora-compose-init:<appVersion>"
 
@@ -84,7 +91,7 @@ doc ConfigMap ethora-ethora-core-settings "$O" | grep -q 'PUBLIC_URL: "https://c
 E="$T/external.yaml"
 ! grep -qE '^kind: StatefulSet$' "$E" && ok "external: no bundled databases" || fail "external: StatefulSets rendered"
 ES="$(doc ConfigMap ethora-ethora-core-settings "$E")"
-echo "$ES" | grep -q 'ETHORA_MYSQL_USER: "ejabberd"' && echo "$ES" | grep -q 'ETHORA_REDIS_HOST: "redis.internal.example.com"' \
+echo "$ES" | grep -q 'ETHORA_POSTGRES_USER: "ejabberd"' && echo "$ES" | grep -q 'ETHORA_POSTGRES_HOST: "postgres.internal.example.com"' && echo "$ES" | grep -q 'ETHORA_REDIS_HOST: "redis.internal.example.com"' \
   && echo "$ES" | grep -q 'mongodb+srv://' && ok "external: endpoints in the settings" || fail "external endpoints"
 doc Deployment ethora-ethora-core-api "$E" | grep -q 'name: mongo-init' && fail "external: mongo-init should not run" || ok "external: no mongo-init"
 render --set rootDomain=x.example.com --set admin.email=a@b.co --set secrets.existingSecret=mine > "$T/ex.yaml"

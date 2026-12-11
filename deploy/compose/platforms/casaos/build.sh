@@ -31,7 +31,7 @@ render() {
   tag() { printf '%s' "${1%@*}"; }   # tag@digest -> tag
   export T_INIT="$(tag "$ETHORA_COMPOSE_INIT_IMAGE")" T_API="$(tag "$ETHORA_API_IMAGE")" \
          T_FRONTEND="$(tag "$ETHORA_FRONTEND_IMAGE")" T_XMPP="$(tag "$ETHORA_XMPP_IMAGE")" \
-         T_MONGO="$(tag "$MONGO_IMAGE")" T_MYSQL="$(tag "$MYSQL_IMAGE")" T_REDIS="$(tag "$REDIS_IMAGE")" \
+         T_MONGO="$(tag "$MONGO_IMAGE")" T_POSTGRES="$(tag "$POSTGRES_IMAGE")" T_MYSQL="$(tag "$MYSQL_IMAGE")" T_REDIS="$(tag "$REDIS_IMAGE")" \
          T_MINIO="$(tag "$MINIO_IMAGE")" T_CADDY="$(tag "$CADDY_IMAGE")" \
          PORT VERSION="${ETHORA_BUILD:0:2}.$((10#${ETHORA_BUILD:2:2})).${ETHORA_BUILD#*.}"
   echo '# Ethora Core for CasaOS / ZimaOS. GENERATED from deploy/compose/single/docker-compose.yml'
@@ -53,6 +53,8 @@ render() {
     | .services.xmpp.image = strenv(T_XMPP)
     | .services.mongo.image = strenv(T_MONGO)
     | .services["mongo-init"].image = strenv(T_MONGO)
+    | .services.postgres.image = strenv(T_POSTGRES)
+    | .services["postgres-migrate"].image = strenv(T_INIT)
     | .services.mysql.image = strenv(T_MYSQL)
     | .services.redis.image = strenv(T_REDIS)
     | .services.minio.image = strenv(T_MINIO)

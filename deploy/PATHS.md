@@ -37,7 +37,7 @@ The deployment creates the following files:
 - `{base}/ethora-backend/infra/docker/data/mongo/` - MongoDB data
 - `{base}/ethora-backend/infra/docker/data/minio/` - MinIO data
 - `{base}/ethora-backend/infra/docker/data/redis/` - Redis data
-- `{base}/ejabberd-docker/docker-data/my-sql/` - MySQL data for Ejabberd
+- `{base}/ejabberd-docker/docker-data/my-sql/` - MySQL data for Ejabberd (releases before PostgreSQL; ejabberd's data is now `<DATA_DIR>/postgres`)
 - Docker volume `ai_pgdata` - managed AI embeddings Postgres/pgvector data (when `services.ai_service.pg_url` is not overridden)
 
 ### Configuration Files

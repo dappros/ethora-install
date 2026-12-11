@@ -34,7 +34,7 @@ Usage:
 What it does:
   - loads deploy/.deploy.env from a running install checkout
   - exports MongoDB as a .archive snapshot
-  - exports Ejabberd MySQL as ejabberd_db.sql
+  - exports Ejabberd PostgreSQL as ejabberd.dump (pg_dump custom format)
   - exports AI Postgres / pgvector as a custom-format .dump when enabled
   - writes export-manifest.env with the generated file paths
 
@@ -103,7 +103,6 @@ source "$DEPLOY_ENV_FILE"
 set +a
 
 [ -n "${MONGO_DB:-}" ] || error "MONGO_DB is missing in $DEPLOY_ENV_FILE"
-[ -n "${MYSQL_ROOT_PASSWORD:-}" ] || error "MYSQL_ROOT_PASSWORD is missing in $DEPLOY_ENV_FILE"
 
 if [ -z "$OUTPUT_DIR" ]; then
     OUTPUT_DIR="$DEPLOY_DIR/generated/stateful-exports/${EXPORT_LABEL}-$(timestamp_utc)"
@@ -112,7 +111,7 @@ fi
 mkdir -p "$OUTPUT_DIR"
 
 MONGO_ARCHIVE_FILE="$OUTPUT_DIR/mongo.archive"
-EJABBERD_SQL_FILE="$OUTPUT_DIR/ejabberd_db.sql"
+EJABBERD_SQL_FILE="$OUTPUT_DIR/ejabberd.dump"
 AI_POSTGRES_DUMP_FILE="$OUTPUT_DIR/ai_service_embeddings.dump"
 MANIFEST_FILE="$OUTPUT_DIR/export-manifest.env"
 
@@ -120,11 +119,11 @@ log "Exporting MongoDB archive to $MONGO_ARCHIVE_FILE"
 "${DOCKER_COMPOSE_CMD[@]}" -f "$ENTERPRISE_COMPOSE_FILE" exec -T mongo \
     mongodump --db "${MONGO_DB}" --archive > "$MONGO_ARCHIVE_FILE"
 
-log "Exporting Ejabberd MySQL dump to $EJABBERD_SQL_FILE"
-"${DOCKER_COMPOSE_CMD[@]}" -f "$ENTERPRISE_COMPOSE_FILE" exec -T mysql \
-    mysqldump -uroot -p"${MYSQL_ROOT_PASSWORD}" \
-    --single-transaction --quick --skip-lock-tables \
-    ejabberd_db > "$EJABBERD_SQL_FILE"
+log "Exporting Ejabberd PostgreSQL dump to $EJABBERD_SQL_FILE"
+# Inside the container the local connection is trusted; -Fc so pg_restore can
+# pick tables and skip owners (prepare-stateful-migration.sh explains the restore).
+"${DOCKER_COMPOSE_CMD[@]}" -f "$ENTERPRISE_COMPOSE_FILE" exec -T postgres \
+    pg_dump -U ejabberd -d ejabberd -Fc > "$EJABBERD_SQL_FILE"
 
 AI_EXPORT_MODE="skipped"
 AI_POSTGRES_INCLUDED="false"

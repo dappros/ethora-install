@@ -309,19 +309,22 @@ ejabberdctl_safe() {
     fi
 }
 
+# ejabberd's accounts live in PostgreSQL (the postgres service; role and
+# database ejabberd). Inside the container the local connection is trusted.
+ejabberd_sql() {
+    docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T postgres \
+        psql -qAt -U ejabberd -d ejabberd -c "$1" 2>/dev/null
+}
+
 ejabberd_admin_exists() {
-    docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T mysql \
-        mysql -N -uroot -p"$MYSQL_ROOT_PASSWORD" ejabberd_db \
-        -e "SELECT username FROM users WHERE username='admin' LIMIT 1;" 2>/dev/null | grep -qx "admin"
+    ejabberd_sql "SELECT username FROM users WHERE username='admin' LIMIT 1;" | grep -qx "admin"
 }
 
 ejabberd_user_exists() {
     local username="$1"
     [ -n "$username" ] || return 1
     local username_escaped="${username//\'/\'\'}"
-    docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T mysql \
-        mysql -N -uroot -p"$MYSQL_ROOT_PASSWORD" ejabberd_db \
-        -e "SELECT username FROM users WHERE username='${username_escaped}' LIMIT 1;" 2>/dev/null | grep -qx "$username"
+    ejabberd_sql "SELECT username FROM users WHERE username='${username_escaped}' LIMIT 1;" | grep -qx "$username"
 }
 
 # Ensure a user can authenticate against Ejabberd with the given password.
@@ -855,15 +858,15 @@ for ((i=1; i<=MONGO_PRIMARY_MAX_ATTEMPTS; i++)); do
     sleep 1
 done
 
-# Wait for MySQL to be ready
-log "Waiting for MySQL to be ready..."
+# Wait for PostgreSQL (ejabberd's database) to be ready
+log "Waiting for PostgreSQL to be ready..."
 for i in {1..30}; do
-    if docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T mysql mysqladmin ping -h localhost -u root -p"$MYSQL_ROOT_PASSWORD" --silent > /dev/null 2>&1; then
-        log "MySQL is ready"
+    if [ "$(ejabberd_sql 'SELECT 1')" = "1" ]; then
+        log "PostgreSQL is ready"
         break
     fi
     if [ $i -eq 30 ]; then
-        error "MySQL failed to start"
+        error "PostgreSQL failed to start"
     fi
     sleep 2
 done
@@ -871,27 +874,14 @@ done
 # Redis can fail writes if /data is owned by root (common on fresh volumes).
 ensure_redis_data_writable
 
-# Ensure MySQL schema for Ejabberd exists (including MUC tables).
-# NOTE: MySQL's docker-entrypoint init scripts only run on first boot of an empty datadir.
-# On updates, it's common to have an existing /var/lib/mysql volume with a partial schema.
-# Missing muc_* tables causes ejabberd muc_room commands to return "Database error", and XMPP joins/sends fail.
-log "Ensuring MySQL Ejabberd schema (muc_* tables)..."
-if ! docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T mysql mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SELECT 1 FROM information_schema.tables WHERE table_schema='ejabberd_db' AND table_name='muc_room' LIMIT 1;" 2>/dev/null | grep -q "1"; then
-    warn "MySQL ejabberd_db.muc_room table missing; applying schema from /docker-entrypoint-initdb.d/01.sql..."
-    if docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T mysql sh -lc "mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\" < /docker-entrypoint-initdb.d/01.sql" >/dev/null 2>&1; then
-        log "Ejabberd MySQL schema applied successfully"
-    else
-        warn "Failed to apply Ejabberd MySQL schema (XMPP MUC may not work until fixed)"
-    fi
+# The schema (pg.sql) is loaded by the postgres container on its first start;
+# ensure-ejabberd-postgres.sh (install.sh, update.sh) covers a database that
+# was initialised without it and checks the role password. Confirm here only.
+if [ "$(ejabberd_sql "SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename='muc_room'")" = "1" ]; then
+    log "Ejabberd PostgreSQL schema looks OK (muc_room table exists)"
 else
-    log "Ejabberd MySQL schema looks OK (muc_room table exists)"
+    warn "PostgreSQL has no muc_room table; run deploy/scripts/ensure-ejabberd-postgres.sh (XMPP will not work until the schema is loaded)"
 fi
-
-# Ensure a dedicated MySQL user exists for ejabberd. Using root from a container IP can fail on some MySQL setups (1045).
-# We intentionally reuse MYSQL_ROOT_PASSWORD as the ejabberd DB user's password to avoid introducing new secrets.
-log "Ensuring MySQL user 'ejabberd'@'%' exists and can access ejabberd_db..."
-mysql_pw_escaped="${MYSQL_ROOT_PASSWORD//\'/\'\'}"
-docker-compose -f "$DEPLOY_DIR/docker-compose.enterprise.yml" exec -T mysql sh -lc "mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\" -e \"CREATE USER IF NOT EXISTS 'ejabberd'@'%' IDENTIFIED BY '${mysql_pw_escaped}'; GRANT ALL PRIVILEGES ON ejabberd_db.* TO 'ejabberd'@'%'; FLUSH PRIVILEGES;\" " >/dev/null 2>&1 || warn "Failed to ensure ejabberd MySQL user (may already exist or MySQL not ready yet)"
 
 # Wait for Ejabberd to be ready
 # NOTE: install.sh already waits for ejabberd health before calling init-services.sh.
@@ -928,7 +918,7 @@ fi
 # that login falls through to ejabberd's `anonymous` auth backend (auth_method: [sql,
 # jwt, anonymous]), which makes ejabberd's user-exists check see "admin" as already
 # taken -- so `ejabberdctl register` keeps failing with "conflict: already registered"
-# even though the account was never actually persisted to MySQL. Pausing the uptime
+# even though the account was never actually persisted to the database. Pausing the uptime
 # container for this window removes the colliding anonymous session so registration
 # can actually land.
 UPTIME_PAUSED_FOR_ADMIN_INIT=false

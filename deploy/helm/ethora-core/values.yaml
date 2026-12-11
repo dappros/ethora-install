@@ -58,6 +58,9 @@ secrets:
   xmppJwtSecret: ""
   xmppAdminPassword: ""
   internalRequestsSecret: ""
+  postgresPassword: ""
+  # The MySQL of chart releases before PostgreSQL (26.11 and earlier): read by
+  # the one-time copy of that database, dropped with the next release.
   mysqlRootPassword: ""
   minioRootUser: ""
   minioRootPassword: ""
@@ -76,6 +79,8 @@ images:
   xmpp: { repository: docker.io/dappros/ethora-xmpp, tag: "" }
   composeInit: { repository: docker.io/dappros/ethora-compose-init, tag: "" }
   mongo: { repository: docker.io/library/mongo, tag: "6.0.8" }
+  # The pgvector image, as the ai module runs: one PostgreSQL server for both later.
+  postgres: { repository: docker.io/pgvector/pgvector, tag: "pg16" }
   mysql: { repository: docker.io/library/mysql, tag: "8.1.0" }
   redis: { repository: docker.io/library/redis, tag: "7.4-alpine" }
   minio: { repository: docker.io/dappros/minio, tag: "RELEASE.2025-09-07T16-13-09Z" }
@@ -110,8 +115,19 @@ mongo:
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 1Gi }
-mysql:
+postgres:
   enabled: true
+  persistence: { size: 5Gi, storageClass: "" }
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+# The MySQL of chart releases before PostgreSQL (26.11 and earlier). auto: kept
+# while its PVC (data-<release>-ethora-core-mysql-0) exists, so the xmpp pod
+# copies the data into postgres on the first start of this release; delete
+# that PVC once the copy is done and the StatefulSet goes with the next
+# upgrade. true keeps it, false drops it. The next release removes this block.
+mysql:
+  enabled: auto
   persistence: { size: 5Gi, storageClass: "" }
   resources:
     requests: { cpu: 100m, memory: 384Mi }
@@ -134,10 +150,19 @@ external:
     # Full connection strings, e.g. mongodb+srv://user:pass@cluster.example.net/ethora_prod
     uri: ""
     chatUri: ""
+  postgres:
+    host: ""
+    port: 5432
+    # Role and database that hold ejabberd's tables (pg.sql of the ethora-xmpp
+    # image, /ethora-dist/pg.sql, when the server does not let the role create
+    # them). The password is secrets.postgresPassword.
+    user: ejabberd
+    database: ejabberd
+  # A MySQL from before PostgreSQL to copy into postgres once (see mysql.enabled);
+  # the password is secrets.mysqlRootPassword whatever the user.
   mysql:
     host: ""
     port: 3306
-    # The password is secrets.mysqlRootPassword whatever the user.
     user: root
   redis:
     # No password: the API does not support one.

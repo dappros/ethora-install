@@ -40,14 +40,16 @@ data:
   ETHORA_REDIS_HOST: {{ .Values.external.redis.host | quote }}
   ETHORA_REDIS_PORT: {{ .Values.external.redis.port | toString | quote }}
   {{- end }}
-  {{- if .Values.mysql.enabled }}
-  ETHORA_MYSQL_HOST: {{ printf "%s-mysql" $fn | quote }}
-  ETHORA_MYSQL_PORT: "3306"
-  ETHORA_MYSQL_USER: root
+  {{- if .Values.postgres.enabled }}
+  ETHORA_POSTGRES_HOST: {{ printf "%s-postgres" $fn | quote }}
+  ETHORA_POSTGRES_PORT: "5432"
+  ETHORA_POSTGRES_USER: "ejabberd"
+  ETHORA_POSTGRES_DATABASE: "ejabberd"
   {{- else }}
-  ETHORA_MYSQL_HOST: {{ .Values.external.mysql.host | quote }}
-  ETHORA_MYSQL_PORT: {{ .Values.external.mysql.port | toString | quote }}
-  ETHORA_MYSQL_USER: {{ .Values.external.mysql.user | quote }}
+  ETHORA_POSTGRES_HOST: {{ .Values.external.postgres.host | quote }}
+  ETHORA_POSTGRES_PORT: {{ .Values.external.postgres.port | toString | quote }}
+  ETHORA_POSTGRES_USER: {{ .Values.external.postgres.user | quote }}
+  ETHORA_POSTGRES_DATABASE: {{ .Values.external.postgres.database | quote }}
   {{- end }}
   {{- if .Values.minio.enabled }}
   ETHORA_MINIO_HOST: {{ printf "%s-minio" $fn | quote }}

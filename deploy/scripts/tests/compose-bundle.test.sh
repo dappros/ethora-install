@@ -42,7 +42,7 @@ CT="$BUNDLE/platforms/coolify/ethora-core.yaml"
 "$BUNDLE/platforms/coolify/build-template.sh" --check >/dev/null 2>"$T/tpl.err" && ok "coolify template regenerates identically" || fail "coolify template out of date" "run deploy/compose/platforms/coolify/build-template.sh"
 grep -q $'\xe2\x80\x94' "$CT" && fail "em dash in the coolify template" || ok "no em dashes in the coolify template"
 for f in scripts/api-entrypoint.sh scripts/init.sh scripts/verify.js scripts/render-config.sh scripts/mongo-init.sh scripts/xmpp-start.sh scripts/frontend-start.sh \
-         templates/backend.env.template templates/frontend.env.template; do
+         scripts/migrate-ejabberd-mysql-to-postgres.sh templates/backend.env.template templates/frontend.env.template; do
   grep -q "source: ./$f$" "$CT" || fail "coolify template carries $f"
 done; ok "coolify template carries every script and template inline"
 grep -q "^# port: 8080" "$CT" && grep -q "^# slogan:" "$CT" && ok "coolify template header" || fail "coolify template header"
@@ -52,9 +52,9 @@ if command -v python3 >/dev/null 2>&1 && python3 -c "import yaml" 2>/dev/null; t
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
 svcs = d["services"]
-assert set(svcs) == {"config","mongo","mongo-init","mysql","redis","minio","xmpp","api","jobs","init","frontend"}, sorted(svcs)
+assert set(svcs) == {"config","mongo","mongo-init","postgres","mysql","postgres-migrate","redis","minio","xmpp","api","jobs","init","frontend"}, sorted(svcs)
 files = {(v["source"], len(v["content"])) for s in svcs.values() for v in s.get("volumes", []) if isinstance(v, dict) and "content" in v}
-assert len(files) == 9, files
+assert len(files) == 10, files
 assert all(n > 0 for _, n in files)
 print(f"{len(svcs)} services, {len(files)} inline files, {sum(n for _, n in files)} bytes of content")
 PY
@@ -65,6 +65,7 @@ DT="$BUNDLE/platforms/dokploy"
 "$DT/build-template.sh" --check >/dev/null 2>"$T/dtpl.err" && ok "dokploy blueprint regenerates identically" || fail "dokploy blueprint out of date" "run deploy/compose/platforms/dokploy/build-template.sh"
 for f in scripts/api-entrypoint.sh scripts/init.sh scripts/verify.js scripts/render-config.sh scripts/mongo-init.sh scripts/xmpp-start.sh scripts/frontend-start.sh \
          scripts/ai-start.sh scripts/ai-pg-schema.js scripts/module-start.sh \
+         scripts/migrate-ejabberd-mysql-to-postgres.sh \
          templates/backend.env.template templates/frontend.env.template \
          templates/ai-service.env.template templates/docs-parse.env.template templates/widget.env.template \
          templates/push.env.template templates/mcp.env.template templates/uptime.env.template templates/uptime-config.yml.template; do
@@ -97,7 +98,8 @@ skipped = {"API_DOMAIN", "WEB_DOMAIN", "XMPP_DOMAIN", "FILES_DOMAIN", "SECURE_FI
            "ETHORA_LICENSE_SOURCE"}  # AWS Marketplace activation runs in configure.sh, on EC2
 assert [k for k in example if k not in skipped] == list(env), list(env)
 assert env["COMPOSE_PROFILES"] == "" and env["ROOT_DOMAIN"] == "${root_domain}"
-secrets = [k for k in env if k.endswith(("_SECRET", "_PASSWORD", "_KEY")) and k not in ("ETHORA_LICENSE_KEY", "AI_API_KEY", "PLAYGROUND_APP_SECRET", "APPLE_SIGNIN_PRIVATE_KEY")] + ["MINIO_ROOT_USER"]
+secrets = [k for k in env if k.endswith(("_SECRET", "_PASSWORD", "_KEY")) and k not in ("ETHORA_LICENSE_KEY", "AI_API_KEY", "PLAYGROUND_APP_SECRET", "APPLE_SIGNIN_PRIVATE_KEY", "MYSQL_ROOT_PASSWORD")] + ["MINIO_ROOT_USER"]
+assert env["MYSQL_ROOT_PASSWORD"] == "", env["MYSQL_ROOT_PASSWORD"]  # releases before PostgreSQL only; never generated
 for k in secrets:
     v = re.fullmatch(r"(ethora)?\$\{([a-z0-9_]+)\}", env[k]); assert v and "${password:" in d["variables"][v.group(2)], (k, env[k])
 print(f"{len(c['domains'])} domains, {len(c['mounts'])} mounts, {len(env)} env keys, {len(secrets)} generated secrets")
@@ -118,23 +120,25 @@ E="$B/.env"
 [ "$(stat -c %a "$E")" = "600" ] && ok ".env mode 600" || fail ".env mode" "$(stat -c %a "$E")"
 missing=""
 for k in ADMIN_PASSWORD JWT_SECRET REFRESH_SECRET XMPP_SECRET XMPP_JWT_SECRET XMPP_ADMIN_PASSWORD INTERNAL_REQUESTS_SECRET \
-         MYSQL_ROOT_PASSWORD MINIO_ROOT_USER MINIO_ROOT_PASSWORD; do
+         POSTGRES_PASSWORD MINIO_ROOT_USER MINIO_ROOT_PASSWORD; do
   v="$(envval "$k" "$E")"; [ ${#v} -ge 12 ] || missing="$missing $k"
 done
 [ -z "$missing" ] && ok "every secret generated" || fail "secrets not generated:$missing"
+[ -z "$(envval MYSQL_ROOT_PASSWORD "$E")" ] && ok "no MySQL password generated (the key is listed, empty, for installs from before PostgreSQL)" || fail "MYSQL_ROOT_PASSWORD generated (releases before PostgreSQL only)"
 [ "$(envval JWT_SECRET "$E" | tr -d "\n" | wc -c)" -ge 64 ] && ok "signing keys are 64 chars" || fail "JWT_SECRET length"
 pw="$(envval ADMIN_PASSWORD "$E")"; grep -q "$pw" "$T/out" && ok "generated admin password printed" || fail "admin password printed"
 [ "$(envval COMPOSE_PROFILES "$E")" = "caddy,updater" ] && ok "caddy profile on" || fail "caddy profile"
 keys_example="$(grep -oE '^[A-Z0-9_]+=' "$BUNDLE/.env.example" | sort)"; keys_env="$(grep -oE '^[A-Z0-9_]+=' "$E" | sort)"
 [ "$keys_example" = "$keys_env" ] && ok "same keys as .env.example" || fail "keys differ from .env.example" "$(diff <(echo "$keys_example") <(echo "$keys_env") | head -5)"
 
-cp "$E" "$T/first.env"; echo "POSTMARK_ENABLED=true" >> "$E"
+cp "$E" "$T/first.env"; echo "POSTMARK_ENABLED=true" >> "$E"; echo "MYSQL_ROOT_PASSWORD=oldmysqlpw" >> "$E"
 cfg --display-name "Acme Chat" --yes
-for k in JWT_SECRET MYSQL_ROOT_PASSWORD MINIO_ROOT_PASSWORD ADMIN_PASSWORD; do
+for k in JWT_SECRET POSTGRES_PASSWORD MINIO_ROOT_PASSWORD ADMIN_PASSWORD; do
   [ "$(envval "$k" "$E")" = "$(envval "$k" "$T/first.env")" ] || { fail "re-run kept $k"; continue; }
 done; ok "re-run keeps secrets and the admin password"
 [ "$(envval BASE_APP_DISPLAY_NAME "$E")" = "Acme Chat" ] && grep -q "^BASE_APP_DISPLAY_NAME='Acme Chat'$" "$E" && ok "answer applied, quoted" || fail "display name" "$(grep DISPLAY "$E")"
 [ "$(envval POSTMARK_ENABLED "$E")" = "true" ] && ok "operator-added variable kept" || fail "added variable kept"
+[ "$(envval MYSQL_ROOT_PASSWORD "$E")" = "oldmysqlpw" ] && ok "MySQL password of an older .env kept for the one-time copy" || fail "old MYSQL_ROOT_PASSWORD kept"
 [ "$(envval ROOT_DOMAIN "$E")" = "chat.example.com" ] && ok "unanswered domain kept" || fail "domain kept"
 cfg --api api-x.example.com --no-caddy --yes
 [ "$(envval API_DOMAIN "$E")" = "api-x.example.com" ] && ok "explicit host override" || fail "host override"
@@ -242,10 +246,10 @@ rm -f "$E"
 echo "# render-config.sh"
 TPL=""
 if [ -f "$DEPLOY/../ejabberd-docker/docker/ejabberd-prod.yml" ]; then
-  mkdir -p "$T/dist"; cp "$DEPLOY/../ejabberd-docker/docker/ejabberd-prod.yml" "$DEPLOY/../ejabberd-docker/docker/mysql2.sql" "$T/dist/"; TPL=submodule
+  mkdir -p "$T/dist"; cp "$DEPLOY/../ejabberd-docker/docker/ejabberd-prod.yml" "$DEPLOY/../ejabberd-docker/docker/pg.sql" "$T/dist/"; TPL=submodule
 elif have_docker && { docker image inspect "$XMPP_IMAGE" >/dev/null 2>&1 || docker pull -q "$XMPP_IMAGE" >/dev/null 2>&1; }; then
   cid="$(docker create "$XMPP_IMAGE")"; mkdir -p "$T/dist"
-  docker cp "$cid:/ethora-dist/ejabberd-prod.yml" "$T/dist/" >/dev/null && docker cp "$cid:/ethora-dist/mysql2.sql" "$T/dist/" >/dev/null && TPL=image
+  docker cp "$cid:/ethora-dist/ejabberd-prod.yml" "$T/dist/" >/dev/null && docker cp "$cid:/ethora-dist/pg.sql" "$T/dist/" >/dev/null && TPL=image
   docker rm -f "$cid" >/dev/null
 fi
 if [ -z "$TPL" ]; then
@@ -253,9 +257,9 @@ if [ -z "$TPL" ]; then
 else
   # Passwords with the characters sed and dotenv care about. The installer's
   # own seds only survive base64-style secrets, so the comparison with it
-  # below uses those everywhere except MYSQL_ROOT_PASSWORD (checked apart).
+  # below uses those everywhere except POSTGRES_PASSWORD (checked apart).
   renv=(ROOT_DOMAIN=chat.example.com ADMIN_EMAIL=ops@example.com 'ADMIN_PASSWORD=p&w|d\1' JWT_SECRET=jwt REFRESH_SECRET=ref
-        XMPP_SECRET='x+s/ec=' XMPP_JWT_SECRET='jwt+/=secret' XMPP_ADMIN_PASSWORD=xadm 'MYSQL_ROOT_PASSWORD=my|sq&l\1/x'
+        XMPP_SECRET='x+s/ec=' XMPP_JWT_SECRET='jwt+/=secret' XMPP_ADMIN_PASSWORD=xadm 'POSTGRES_PASSWORD=my|sq&l\1/x' MYSQL_ROOT_PASSWORD=oldmysqlpw
         MINIO_ROOT_USER=mu MINIO_ROOT_PASSWORD=mp INTERNAL_REQUESTS_SECRET=irs 'BASE_APP_DISPLAY_NAME=Acme Chat'
   AI_SERVICE_SECRET=aisvc DOCS_PARSE_SECRET=dparse AI_POSTGRES_PASSWORD=aipg WIDGET_SCRIPT_VERSION=2610
   B2B_PUSH_SECRET=b2b UPTIME_POSTGRES_PASSWORD=uppgs UPTIME_AUTH_PASSWORD=upauths
@@ -266,7 +270,7 @@ else
   rcfg() {
     local o="$1"; shift
     env -i PATH="$PATH" TMPDIR="$T" TEMPLATES_DIR="$BUNDLE/templates" XMPP_DIST_DIR="$T/dist" \
-      CADDYFILE_TEMPLATE="$BUNDLE/Caddyfile" CONFIG_OUT_DIR="$o/config" MYSQL_INITDB_DIR="$o/initdb" \
+      CADDYFILE_TEMPLATE="$BUNDLE/Caddyfile" CONFIG_OUT_DIR="$o/config" POSTGRES_INITDB_DIR="$o/initdb" \
       SECRETS_DIR="$o/secrets" "$@" sh "$BUNDLE/scripts/render-config.sh"
   }
   rcfg "$R" "${renv[@]}" >"$T/out" 2>"$T/err" && ok "renders (template from $TPL)" || fail "render" "$(cat "$T/err")"
@@ -285,7 +289,7 @@ else
     grep -q "^$k=" "$fe" || missing="$missing $k"
   done
   [ -z "$missing" ] && ok "frontend.env carries every variable of frontend.env.template" || fail "frontend.env misses:$missing"
-  for kv in 'MONGO_URI=mongodb://mongo:27017/ethora_prod?directConnection=true' REDIS_HOST=redis MINIO_HOST=minio MAM_MYSQL_HOST=mysql \
+  for kv in 'MONGO_URI=mongodb://mongo:27017/ethora_prod?directConnection=true' REDIS_HOST=redis MINIO_HOST=minio MAM_PG_HOST=postgres MAM_PG_PORT=5432 MAM_PG_USER=ejabberd MAM_PG_DATABASE=ejabberd \
             'XMPP_PATH=http://xmpp:5280/api' 'XMPP_SERVICE=wss://xmpp.chat.example.com/ws' \
             'MINIO_URL=https://files.chat.example.com' 'MINIO_SECURE_URL=https://secure-files.chat.example.com' 'AUTH_COOKIE_DOMAIN=.chat.example.com' \
             ENABLE_SWAGGER=true BASE_APP_DOMAIN_NAME=app 'PLATFORM_ACCOUNT_PASSWORD="p&w|d\1"' \
@@ -297,12 +301,15 @@ else
     grep -qxF "$kv" "$fe" && ok "frontend.env: $kv" || fail "frontend.env: $kv"
   done
   [ "$(cat "$R/config/xmpp/jwt.key")" = '{"kty":"oct","k":"'"$(printf '%s' 'jwt+/=secret' | base64 | tr -d '\n' | tr '+/' '-_' | tr -d '=')"'"}' ] && ok "jwt.key" || fail "jwt.key" "$(cat "$R/config/xmpp/jwt.key")"
-  cmp -s "$R/initdb/01-ejabberd.sql" "$T/dist/mysql2.sql" && ok "ejabberd schema staged for mysql" || fail "schema staged"
+  cmp -s "$R/initdb/01-ejabberd.sql" "$T/dist/pg.sql" && ok "ejabberd schema staged for postgres" || fail "schema staged"
+  grep -qxF 'sql_type: pgsql' "$R/config/xmpp/ejabberd.yml" && grep -qxF 'sql_server: "postgres"' "$R/config/xmpp/ejabberd.yml" && grep -qxF 'sql_port: 5432' "$R/config/xmpp/ejabberd.yml" \
+    && grep -qxF 'sql_username: "ejabberd"' "$R/config/xmpp/ejabberd.yml" && grep -qxF 'sql_password: "my|sq&l\\1/x"' "$R/config/xmpp/ejabberd.yml" \
+    && ok "ejabberd.yml: PostgreSQL settings" || fail "ejabberd.yml sql_*" "$(grep -E '^sql_' "$R/config/xmpp/ejabberd.yml")"
   [ "$(stat -c %a "$R/config/api/backend.env")" = "600" ] && [ "$(stat -c %a "$R/config/api")" = "700" ] && ok "rendered secrets are 600 in 700 dirs" || fail "rendered modes"
-  for f in mysql/root-password minio/root-user minio/root-password xmpp/admin-password; do
+  for f in postgres/password mysql/root-password minio/root-user minio/root-password xmpp/admin-password; do
     [ -f "$R/config/$f" ] && [ "$(stat -c %a "$R/config/$f")" = "600" ] || fail "config/$f rendered 600"
   done
-  [ "$(cat "$R/config/mysql/root-password")" = 'my|sq&l\1/x' ] && [ "$(cat "$R/config/minio/root-user")" = mu ] \
+  [ "$(cat "$R/config/postgres/password")" = 'my|sq&l\1/x' ] && [ "$(cat "$R/config/mysql/root-password")" = oldmysqlpw ] && [ "$(cat "$R/config/minio/root-user")" = mu ] \
     && ok "database credentials rendered for the *_FILE variables" || fail "database credential files"
   n="$(ls "$R/config/scripts" | wc -l)"; [ "$n" = "$(ls "$BUNDLE"/scripts/*.sh "$BUNDLE"/scripts/*.js | wc -l)" ] \
     && ok "scripts published into the config volume ($n)" || fail "scripts published" "$n"
@@ -366,22 +373,22 @@ else
   R9="$T/r9"; mkdir -p "$R9"
   rcfg "$R9" ROOT_DOMAIN=chat.example.com ADMIN_EMAIL=ops@example.com \
     'ETHORA_MONGO_URI=mongodb://u:p@db.internal:27017/ethora?tls=true' ETHORA_CHAT_DATABASE_URI=mongodb://db.internal/chat_archive \
-    ETHORA_REDIS_HOST=cache.internal ETHORA_REDIS_PORT=6380 ETHORA_MYSQL_HOST=sql.internal ETHORA_MYSQL_PORT=3307 ETHORA_MYSQL_USER=ejabberd \
+    ETHORA_REDIS_HOST=cache.internal ETHORA_REDIS_PORT=6380 ETHORA_POSTGRES_HOST=sql.internal ETHORA_POSTGRES_PORT=5433 ETHORA_POSTGRES_USER=ejuser \
     ETHORA_MINIO_HOST=s3.internal ETHORA_MINIO_PORT=9900 \
     ETHORA_XMPP_URL=http://x.internal:5280 ETHORA_API_URL=http://a.internal:8080 \
-    ETHORA_MYSQL_DATABASE=ejdb ETHORA_FRONTEND_URL=http://web.internal:8081 ETHORA_WIDGET_URL=http://wg.internal:8082 \
+    ETHORA_POSTGRES_DATABASE=ejdb ETHORA_FRONTEND_URL=http://web.internal:8081 ETHORA_WIDGET_URL=http://wg.internal:8082 \
     ETHORA_MCP_URL=http://m.internal:3031 ETHORA_PLAYGROUND_URL=http://pg.internal:3021 ETHORA_LIVEKIT_URL=http://lk.internal:7880 >/dev/null 2>&1
   be9="$R9/config/api/backend.env"; ej9="$R9/config/xmpp/ejabberd.yml"
   for kv in 'MONGO_URI=mongodb://u:p@db.internal:27017/ethora?tls=true' 'CHAT_DATABASE=mongodb://db.internal/chat_archive' REDIS_HOST=cache.internal REDIS_PORT=6380 \
-            MAM_MYSQL_HOST=sql.internal MAM_MYSQL_PORT=3307 MAM_MYSQL_USER=ejabberd MINIO_HOST=s3.internal MINIO_PORT=9900 \
+            MAM_PG_HOST=sql.internal MAM_PG_PORT=5433 MAM_PG_USER=ejuser MINIO_HOST=s3.internal MINIO_PORT=9900 \
             'XMPP_PATH=http://x.internal:5280/api' 'API_INTERNAL_URL=http://a.internal:8080' \
-            MAM_MYSQL_DATABASE=ejdb; do
+            MAM_PG_DATABASE=ejdb; do
     grep -qxF "$kv" "$be9" && ok "endpoint override, backend.env: $kv" || fail "endpoint override, backend.env: $kv" "$(grep "^${kv%%=*}=" "$be9")"
   done
-  grep -qxF 'sql_server: "sql.internal"' "$ej9" && grep -qxF 'sql_username: "ejabberd"' "$ej9" && grep -qxF 'sql_port: 3307' "$ej9" \
+  grep -qxF 'sql_server: "sql.internal"' "$ej9" && grep -qxF 'sql_username: "ejuser"' "$ej9" && grep -qxF 'sql_port: 5433' "$ej9" \
     && grep -q 'url: "http://a.internal:8080/v1/chats/track-member"' "$ej9" && ok "endpoint override, ejabberd.yml: sql server/user/port, tracking URLs" \
     || fail "endpoint override, ejabberd.yml" "$(grep -E '^sql_(server|username|port)' "$ej9")"
-  grep -qxF 'sql_database: "ejdb"' "$ej9" && grep -qxF 'sql_database: "ejabberd_db"' "$R/config/xmpp/ejabberd.yml" \
+  grep -qxF 'sql_database: "ejdb"' "$ej9" && grep -qxF 'sql_database: "ejabberd"' "$R/config/xmpp/ejabberd.yml" \
     && ok "endpoint override, ejabberd.yml: sql_database (default kept otherwise)" || fail "sql_database" "$(grep '^sql_database' "$ej9")"
   grep -qxF 'API_INTERNAL_URL=http://api:8080' "$be" && ok "default internal API URL is the compose service" || fail "default API_INTERNAL_URL"
 
@@ -536,7 +543,7 @@ else
   R10="$T/r10"; mkdir -p "$R10"
   rcfg "$R10" PUBLIC_URL=https://chat.example.com ADMIN_EMAIL=ops@example.com ETHORA_SITE_ADDRESS=:3000 \
     "$(printf 'ETHORA_EXTRA_SITES=:8081 {\n\tbind 127.0.0.1\n\troot * /srv\n\tfile_server\n}')" \
-    API_UID=4242 XMPP_UID=4242 MYSQL_UID=4242 MINIO_UID=4242 FRONTEND_UID=4242 >"$T/out10" 2>&1
+    API_UID=4242 XMPP_UID=4242 POSTGRES_UID=4242 MYSQL_UID=4242 MINIO_UID=4242 FRONTEND_UID=4242 >"$T/out10" 2>&1
   grep -q '^:3000 {$' "$R10/config/caddy/Caddyfile" && grep -q '^:8081 {$' "$R10/config/caddy/Caddyfile" && ! grep -q '^chat.example.com {$' "$R10/config/caddy/Caddyfile" \
     && grep -qxF 'XMPP_SERVICE=wss://chat.example.com/ws' "$R10/config/api/backend.env" \
     && ok "ETHORA_SITE_ADDRESS and ETHORA_EXTRA_SITES shape the Caddyfile" || fail "site address / extra sites" "$(cat "$T/out10")"
@@ -566,14 +573,15 @@ else
     update_offline_post_urls_and_secret "$cfg"; update_certfiles_path "$cfg"; update_translate_url "$cfg"; update_jwt_auth "$cfg"
     update_redis_server "$cfg"
   ) >/dev/null 2>&1
-  # The installer's sql_password sed has no escaping (its generated passwords
-  # never need it), so compare that line separately.
+  # sql_password differs by design: the installer's template value stays on its
+  # side (update_sql_settings is not run here) and the bundle writes the .env
+  # password YAML-escaped, so compare that line separately.
   if diff <(grep -v '^sql_password:' "$I/docker/ejabberd-prod.yml") <(grep -v '^sql_password:' "$R/config/xmpp/ejabberd.yml") >"$T/ej.diff"; then
     ok "ejabberd.yml identical to setup-ejabberd-config.sh's rendering"
   else
     fail "ejabberd.yml differs from setup-ejabberd-config.sh's rendering" "$(head -n 12 "$T/ej.diff")"
   fi
-  grep -qxF 'sql_password: "my|sq&l\1/x"' "$R/config/xmpp/ejabberd.yml" && ok "sql_password rendered literally" || fail "sql_password" "$(grep '^sql_password' "$R/config/xmpp/ejabberd.yml")"
+  grep -qxF 'sql_password: "my|sq&l\\1/x"' "$R/config/xmpp/ejabberd.yml" && ok "sql_password rendered YAML-escaped" || fail "sql_password" "$(grep '^sql_password' "$R/config/xmpp/ejabberd.yml")"
   cmp -s "$I/docker/jwt.key" "$R/config/xmpp/jwt.key" && ok "jwt.key identical to the installer's" || fail "jwt.key differs from the installer's"
 
   if have_docker && docker image inspect "$XMPP_IMAGE" >/dev/null 2>&1; then
@@ -719,7 +727,7 @@ d = sys.argv[1]; m = json.load(open(os.path.join(d, "CloudronManifest.json")))
 for k in ("id", "title", "author", "tagline", "version", "upstreamVersion", "httpPort", "healthCheckPath", "addons", "icon", "description", "postInstallMessage", "changelog"):
     assert k in m, k
 assert m["manifestVersion"] == 2 and re.fullmatch(r"\d+\.\d+\.\d+", m["version"]), m["version"]
-assert set(m["addons"]) == {"localstorage", "mongodb", "mysql", "redis"}, m["addons"]
+assert set(m["addons"]) == {"localstorage", "mongodb", "postgresql", "mysql", "redis"}, m["addons"]  # mysql: one release, for the copy
 assert m["addons"]["redis"].get("noPassword") is True  # the API has no Redis password
 for k in ("icon", "description", "postInstallMessage", "changelog"):
     v = m[k]; assert not v.startswith("file://") or os.path.exists(os.path.join(d, v[7:])), v
@@ -757,7 +765,7 @@ if [ -d "$T/dist" ]; then
   for p in "caddy,updater:ETHORA_UPDATER_URL=http://updater:8090" "caddy:ETHORA_UPDATER_URL="; do
     o="$T/ur-${p%%:*}"; mkdir -p "$o"
     env -i PATH="$PATH" TMPDIR="$T" TEMPLATES_DIR="$BUNDLE/templates" XMPP_DIST_DIR="$T/dist" CADDYFILE_TEMPLATE="$BUNDLE/Caddyfile" \
-      CONFIG_OUT_DIR="$o/config" MYSQL_INITDB_DIR="$o/initdb" SECRETS_DIR="$o/secrets" ROOT_DOMAIN=chat.example.com ADMIN_EMAIL=ops@example.com \
+      CONFIG_OUT_DIR="$o/config" POSTGRES_INITDB_DIR="$o/initdb" SECRETS_DIR="$o/secrets" ROOT_DOMAIN=chat.example.com ADMIN_EMAIL=ops@example.com \
       COMPOSE_PROFILES="${p%%:*}" UPDATER_SECRET=updsecret sh "$BUNDLE/scripts/render-config.sh" >/dev/null 2>&1
     grep -qx "${p#*:}" "$o/config/api/backend.env" && ok "backend.env with profiles ${p%%:*}: ${p#*:}" || fail "updater URL for ${p%%:*}" "$(grep UPDATER "$o/config/api/backend.env")"
   done

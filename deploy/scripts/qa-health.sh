@@ -209,7 +209,7 @@ docker_health_lines() {
     return 0
   fi
 
-  local containers=("deploy_mongo_1" "deploy_mysql_1" "deploy_redis-server_1" "deploy_minio_1" "deploy_xmpp_1")
+  local containers=("deploy_mongo_1" "deploy_postgres_1" "deploy_redis-server_1" "deploy_minio_1" "deploy_xmpp_1")
   if [ "${CRAWLER_ENABLED:-false}" == "true" ]; then
     containers+=("crawler-service")
   fi

@@ -103,7 +103,7 @@ own compose project (`name: ethora-api`); never run it under the shared
 `deploy` project and never with `--remove-orphans`, or compose will delete
 the enterprise stack's containers as orphans. It uses host
 networking, because the rendered `.env` points at `localhost` for Mongo,
-Redis, MySQL and MinIO, and nginx already proxies to `127.0.0.1:8080`.
+Redis, PostgreSQL and MinIO, and nginx already proxies to `127.0.0.1:8080`.
 
 ```bash
 # stop the PM2 processes the image replaces

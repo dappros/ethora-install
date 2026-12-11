@@ -10,9 +10,11 @@
 #   /out/config/frontend/frontend.env      <- templates/frontend.env.template
 #   /out/config/xmpp/ejabberd.yml, jwt.key <- /ethora-dist/ejabberd-prod.yml (from the xmpp image)
 #   /out/config/caddy/Caddyfile            <- /ethora/Caddyfile
-#   /out/config/mysql, /out/config/minio   <- the database credentials, as *_FILE secrets
+#   /out/config/postgres, /out/config/minio <- the database credentials, as *_FILE secrets
 #   /out/config/scripts/                   <- the bundle's scripts, which every other service runs
-#   /out/mysql-initdb/01-ejabberd.sql      <- /ethora-dist/mysql2.sql (from the xmpp image)
+#   /out/postgres-initdb/01-ejabberd.sql   <- /ethora-dist/pg.sql (from the xmpp image)
+#   /out/config/mysql/root-password        the MySQL password of releases before PostgreSQL,
+#                                          for the one-time copy of that database
 # and, with the ai module (profile `ai` in COMPOSE_PROFILES, or AI_SERVICE_ENABLED=true):
 #   /out/config/ai/ai-service.env          <- templates/ai-service.env.template
 #   /out/config/ai/docs-parse.env          <- templates/docs-parse.env.template
@@ -57,11 +59,11 @@
 #   ETHORA_MONGO_URI, ETHORA_CHAT_DATABASE_URI   Mongo, app data and chat archive
 #   ETHORA_AI_SERVICE_MONGO_URI                  Mongo, the ai-service db (stats email reads it)
 #   ETHORA_REDIS_HOST, ETHORA_REDIS_PORT         Redis (no password: the API has none)
-#   ETHORA_MYSQL_HOST, ETHORA_MYSQL_PORT, ETHORA_MYSQL_USER
-#                                                ejabberd's SQL store; the password is
-#                                                MYSQL_ROOT_PASSWORD whatever the user
+#   ETHORA_POSTGRES_HOST, ETHORA_POSTGRES_PORT, ETHORA_POSTGRES_USER
+#                                                ejabberd's PostgreSQL; the password is
+#                                                POSTGRES_PASSWORD whatever the user
+#   ETHORA_POSTGRES_DATABASE                     default ejabberd
 #   ETHORA_MINIO_HOST, ETHORA_MINIO_PORT         S3-compatible storage over plain HTTP
-#   ETHORA_MYSQL_DATABASE                        default ejabberd_db
 #   ETHORA_XMPP_URL, ETHORA_API_URL, ETHORA_FRONTEND_URL
 #                                                http://xmpp:5280, http://api:8080,
 #                                                http://frontend:8080
@@ -79,15 +81,15 @@
 #   ETHORA_SITE_ADDRESS    the one-origin site's Caddy address, e.g. :3000
 #                          behind a proxy that terminates TLS itself
 #   ETHORA_EXTRA_SITES     more Caddy site blocks, appended as they are
-#   API_UID, XMPP_UID, MYSQL_UID, MINIO_UID, FRONTEND_UID,
+#   API_UID, XMPP_UID, POSTGRES_UID, MYSQL_UID, MINIO_UID, FRONTEND_UID,
 #   AI_UID, AI_POSTGRES_UID, MODULE_UID, UPTIME_POSTGRES_UID, COTURN_UID
 #                          owners of the rendered files (the images' users)
 #
 # Differences from the host installer, all because the services talk over the
 # compose network instead of the host's loopback:
 #   - backend.env: MONGO_URI, CHAT_DATABASE, AI_SERVICE_MONGO_URI, REDIS_HOST, MINIO_HOST,
-#     MAM_MYSQL_HOST and XMPP_PATH point at the compose service names
-#     (mongo, redis, minio, mysql, xmpp).
+#     MAM_PG_HOST and XMPP_PATH point at the compose service names
+#     (mongo, redis, minio, postgres, xmpp).
 #   - ejabberd.yml: the tracking / audit URLs point at http://api:8080
 #     instead of the public https://api.<root>, so ejabberd never hairpins
 #     through the proxy.
@@ -100,12 +102,13 @@ SCRIPTS_SRC="$(cd "$(dirname "$0")" && pwd)"
 DIST="${XMPP_DIST_DIR:-/ethora-dist}"
 OUT="${CONFIG_OUT_DIR:-/out/config}"
 SECRETS_DIR="${SECRETS_DIR:-/out/secrets}"
-MYSQL_INITDB="${MYSQL_INITDB_DIR:-/out/mysql-initdb}"
+POSTGRES_INITDB="${POSTGRES_INITDB_DIR:-/out/postgres-initdb}"
 # Numeric owners of the consumers (the stock images' users). Rendering as
 # root, each file is handed to the one container user that reads it.
 API_UID="${API_UID:-1000}"          # ethora-api: node
 XMPP_UID="${XMPP_UID:-9000}"        # ethora-xmpp: ejabberd
-MYSQL_UID="${MYSQL_UID:-999}"       # mysql: mysql
+POSTGRES_UID="${POSTGRES_UID:-999}" # pgvector/pgvector: postgres
+MYSQL_UID="${MYSQL_UID:-999}"       # mysql: mysql (releases before PostgreSQL)
 MINIO_UID="${MINIO_UID:-0}"         # minio: root
 FRONTEND_UID="${FRONTEND_UID:-0}"   # ethora-frontend: root
 AI_UID="${AI_UID:-1000}"            # ethora-ai: node
@@ -155,7 +158,10 @@ secret SECRET_FOR_DB_ENCRYPTION keyiv
 secret SECRET_FOR_FILES_ENCRYPTION keyiv
 secret XMPP_ADMIN_PASSWORD 24
 secret INTERNAL_REQUESTS_SECRET 32
-secret MYSQL_ROOT_PASSWORD 32
+secret POSTGRES_PASSWORD 32
+# The MySQL password of releases before PostgreSQL: kept from the secrets
+# volume for the one-time copy of that database, never generated anew.
+MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-$(stored MYSQL_ROOT_PASSWORD || true)}"
 secret MINIO_ROOT_USER 12 ethora-
 secret MINIO_ROOT_PASSWORD 32
 # The ai module's (generated for every install, so switching it on later
@@ -234,9 +240,9 @@ export MONGO_PORT=27017
 export MONGO_DB="${MONGO_DB:-ethora_prod}"
 # Internal endpoints (see the header).
 ETHORA_REDIS_HOST="${ETHORA_REDIS_HOST:-redis}"
-ETHORA_MYSQL_HOST="${ETHORA_MYSQL_HOST:-mysql}"
-ETHORA_MYSQL_USER="${ETHORA_MYSQL_USER:-root}"
-ETHORA_MYSQL_DATABASE="${ETHORA_MYSQL_DATABASE:-ejabberd_db}"
+ETHORA_POSTGRES_HOST="${ETHORA_POSTGRES_HOST:-postgres}"
+ETHORA_POSTGRES_USER="${ETHORA_POSTGRES_USER:-ejabberd}"
+ETHORA_POSTGRES_DATABASE="${ETHORA_POSTGRES_DATABASE:-ejabberd}"
 ETHORA_MINIO_HOST="${ETHORA_MINIO_HOST:-minio}"
 ETHORA_XMPP_URL="${ETHORA_XMPP_URL:-http://xmpp:5280}"
 ETHORA_API_URL="${ETHORA_API_URL:-http://api:8080}"
@@ -250,7 +256,7 @@ ETHORA_MCP_URL="${ETHORA_MCP_URL:-http://mcp:3030}"
 ETHORA_UPTIME_URL="${ETHORA_UPTIME_URL:-http://uptime:8099}"
 ETHORA_LIVEKIT_URL="${ETHORA_LIVEKIT_URL:-http://livekit:7880}"
 export REDIS_PORT="${ETHORA_REDIS_PORT:-6379}"
-export MYSQL_PORT="${ETHORA_MYSQL_PORT:-3306}"
+export POSTGRES_PORT="${ETHORA_POSTGRES_PORT:-5432}"
 MINIO_PORT="${ETHORA_MINIO_PORT:-9000}"
 export PUSH_PORT="${PUSH_PORT:-8098}"
 export AI_SERVICE_PORT="${AI_SERVICE_PORT:-8013}"
@@ -514,9 +520,9 @@ set_env_line "$stage/api/backend.env" MONGO_URI "${ETHORA_MONGO_URI:-mongodb://m
 set_env_line "$stage/api/backend.env" CHAT_DATABASE "${ETHORA_CHAT_DATABASE_URI:-mongodb://mongo:27017/chat_archive?directConnection=true}"
 set_env_line "$stage/api/backend.env" AI_SERVICE_MONGO_URI "${ETHORA_AI_SERVICE_MONGO_URI:-mongodb://mongo:27017/aiservice?directConnection=true}"
 set_env_line "$stage/api/backend.env" REDIS_HOST "$ETHORA_REDIS_HOST"
-set_env_line "$stage/api/backend.env" MAM_MYSQL_HOST "$ETHORA_MYSQL_HOST"
-set_env_line "$stage/api/backend.env" MAM_MYSQL_USER "$ETHORA_MYSQL_USER"
-set_env_line "$stage/api/backend.env" MAM_MYSQL_DATABASE "$ETHORA_MYSQL_DATABASE"
+set_env_line "$stage/api/backend.env" MAM_PG_HOST "$ETHORA_POSTGRES_HOST"
+set_env_line "$stage/api/backend.env" MAM_PG_USER "$ETHORA_POSTGRES_USER"
+set_env_line "$stage/api/backend.env" MAM_PG_DATABASE "$ETHORA_POSTGRES_DATABASE"
 set_env_line "$stage/api/backend.env" MINIO_HOST "$ETHORA_MINIO_HOST"
 set_env_line "$stage/api/backend.env" MINIO_PORT "$MINIO_PORT"
 set_env_line "$stage/api/backend.env" AI_SERVICE_URL "$ETHORA_AI_SERVICE_URL"
@@ -682,7 +688,10 @@ admin_jid="admin@$XMPP_DOMAIN"
 esc() { printf '%s' "$1" | sed -e 's/[\\|&]/\\&/g'; }
 E_XMPP_DOMAIN="$(esc "$XMPP_DOMAIN")"
 E_ADMIN_JID="$(esc "$admin_jid")"
-E_MYSQL_ROOT_PASSWORD="$(esc "$MYSQL_ROOT_PASSWORD")"
+# ejabberd.yml is YAML: inside the double quotes of sql_password a backslash
+# or a quote has to be escaped (generated passwords never carry them).
+yaml_dq() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+E_POSTGRES_PASSWORD="$(esc "$(yaml_dq "$POSTGRES_PASSWORD")")"
 E_XMPP_SECRET="$(esc "$XMPP_SECRET")"
 E_TRACK_MEMBER_URL="$(esc "$TRACK_MEMBER_URL")"
 E_TRACK_LAST_MESSAGE_URL="$(esc "$TRACK_LAST_MESSAGE_URL")"
@@ -702,23 +711,20 @@ sed -i \
   -e "/^  admin:/,/^  [a-z]/ s|^[ ]*- \"[^\"]*\"|      - \"$E_ADMIN_JID\"|g" \
   -e "/^  apicommands:/,/^  [a-z]/ s|^[ ]*- \"[^\"]*\"|      - \"$E_ADMIN_JID\"|g" \
   "$cfg"
-# sql password
-sed -i "s|^sql_password:.*|sql_password: \"$E_MYSQL_ROOT_PASSWORD\"|g" "$cfg"
-# sql server, user, port: only when they differ from the template's
-# (mysql, root, 3306), so the default rendering stays the installer's.
-if [ "$ETHORA_MYSQL_HOST" != mysql ]; then
-  sed -i "s|^sql_server:.*|sql_server: \"$(esc "$ETHORA_MYSQL_HOST")\"|" "$cfg"
-fi
-if [ "$ETHORA_MYSQL_DATABASE" != ejabberd_db ]; then
-  sed -i "s|^sql_database:.*|sql_database: \"$(esc "$ETHORA_MYSQL_DATABASE")\"|" "$cfg"
-fi
-if [ "$ETHORA_MYSQL_USER" != root ]; then
-  sed -i "s|^sql_username:.*|sql_username: \"$(esc "$ETHORA_MYSQL_USER")\"|" "$cfg"
-fi
-if [ "$MYSQL_PORT" != 3306 ]; then
-  if grep -q '^sql_port:' "$cfg"; then sed -i "s|^sql_port:.*|sql_port: $MYSQL_PORT|" "$cfg"
-  else awk -v p="$MYSQL_PORT" '{ print } /^sql_server:/ { print "sql_port: " p }' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"; fi
-fi
+# sql: PostgreSQL (the template carries sql_type pgsql and the compose
+# defaults postgres / 5432 / ejabberd / ejabberd; every key is written so a
+# template from before the move would be converted too).
+sql_key() { # sql_key NAME VALUE: replace the top-level line, or add it after sql_type
+  if grep -q "^$1:" "$cfg"; then sed -i "s|^$1:.*|$1: $2|" "$cfg"
+  else awk -v l="$1: $2" '{ print } /^sql_type:/ { print l }' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"; fi
+}
+grep -q '^sql_type:' "$cfg" || printf '\nsql_type: pgsql\n' >> "$cfg"
+sql_key sql_type pgsql
+sql_key sql_server "\"$(esc "$ETHORA_POSTGRES_HOST")\""
+sql_key sql_port "$POSTGRES_PORT"
+sql_key sql_database "\"$(esc "$ETHORA_POSTGRES_DATABASE")\""
+sql_key sql_username "\"$(esc "$ETHORA_POSTGRES_USER")\""
+sql_key sql_password "\"$E_POSTGRES_PASSWORD\""
 # tracking modules
 sed -i \
   -e "/^  mod_track_member:/,/^  [a-z_]/ s|^[ ]*url:.*|    url: \"$E_TRACK_MEMBER_URL\"|g" \
@@ -829,9 +835,12 @@ printf '\n# Redis for the event stream to the backend (ethora_callback).\nredis_
 # xmpp-start.sh registers admin@<xmpp host> with this password.
 printf '%s\n' "$XMPP_ADMIN_PASSWORD" > "$stage/xmpp/admin-password"
 
-# Database credentials for the images' *_FILE variables.
-mkdir -p "$stage/mysql" "$stage/minio"
-printf '%s' "$MYSQL_ROOT_PASSWORD" > "$stage/mysql/root-password"
+# Database credentials for the images' *_FILE variables. The MySQL one only
+# exists on an install that ran releases before PostgreSQL (the one-time copy
+# of that database reads it).
+mkdir -p "$stage/postgres" "$stage/mysql" "$stage/minio"
+printf '%s' "$POSTGRES_PASSWORD" > "$stage/postgres/password"
+[ -z "$MYSQL_ROOT_PASSWORD" ] || printf '%s' "$MYSQL_ROOT_PASSWORD" > "$stage/mysql/root-password"
 printf '%s' "$MINIO_ROOT_USER" > "$stage/minio/root-user"
 printf '%s' "$MINIO_ROOT_PASSWORD" > "$stage/minio/root-password"
 
@@ -918,10 +927,10 @@ cp "$SCRIPTS_SRC"/*.sh "$SCRIPTS_SRC"/*.js "$stage/scripts/"
 # ------------------------------------------------------------ install --
 # Hand each directory to the one container user that reads it; secrets stay
 # unreadable to the others. Then swap the whole tree in.
-chmod 700 "$stage/api" "$stage/frontend" "$stage/xmpp" "$stage/mysql" "$stage/minio" "$stage/ai" "$stage/ai-postgres" \
+chmod 700 "$stage/api" "$stage/frontend" "$stage/xmpp" "$stage/postgres" "$stage/mysql" "$stage/minio" "$stage/ai" "$stage/ai-postgres" \
   "$stage/push" "$stage/playground" "$stage/mcp" "$stage/uptime" "$stage/uptime-db" "$stage/livekit" "$stage/coturn"
-chmod 600 "$stage"/api/* "$stage"/frontend/* "$stage"/xmpp/* "$stage"/mysql/* "$stage"/minio/*
-for f in "$stage"/ai/* "$stage"/ai-postgres/* "$stage"/push/* "$stage"/playground/* "$stage"/mcp/* "$stage"/uptime/* "$stage"/uptime-db/* "$stage"/livekit/* "$stage"/coturn/*; do [ -f "$f" ] && chmod 600 "$f"; done
+chmod 600 "$stage"/api/* "$stage"/frontend/* "$stage"/xmpp/* "$stage"/postgres/* "$stage"/minio/*
+for f in "$stage"/mysql/* "$stage"/ai/* "$stage"/ai-postgres/* "$stage"/push/* "$stage"/playground/* "$stage"/mcp/* "$stage"/uptime/* "$stage"/uptime-db/* "$stage"/livekit/* "$stage"/coturn/*; do [ -f "$f" ] && chmod 600 "$f"; done
 # Neither secret nor per-service: readable by every container (the widget's
 # env names public URLs only).
 chmod 755 "$stage/caddy" "$stage/scripts" "$stage/widget"
@@ -932,6 +941,7 @@ own() { chown -R "$1" "$2" 2>/dev/null || [ "$(id -u)" != 0 ] || die "chown $1 $
 own "$API_UID:$API_UID" "$stage/api"
 own "$FRONTEND_UID:$FRONTEND_UID" "$stage/frontend"
 own "$XMPP_UID:$XMPP_UID" "$stage/xmpp"
+own "$POSTGRES_UID:$POSTGRES_UID" "$stage/postgres"
 own "$MYSQL_UID:$MYSQL_UID" "$stage/mysql"
 own "$MINIO_UID:$MINIO_UID" "$stage/minio"
 own 0:0 "$stage/caddy"
@@ -952,7 +962,7 @@ mkdir -p "$OUT"
 if [ ! -d "$OUT/base-app" ]; then
   mkdir -p "$OUT/base-app" && chmod 700 "$OUT/base-app" && own "$API_UID:$API_UID" "$OUT/base-app"
 fi
-for d in api frontend xmpp mysql minio caddy scripts ai ai-postgres widget push playground mcp uptime uptime-db livekit coturn; do
+for d in api frontend xmpp postgres mysql minio caddy scripts ai ai-postgres widget push playground mcp uptime uptime-db livekit coturn; do
   rm -rf "$OUT/$d.new"
   cp -a "$stage/$d" "$OUT/$d.new"
   rm -rf "$OUT/$d"
@@ -962,10 +972,11 @@ done
 rm -rf "$OUT/centrifugo"
 chmod 755 "$OUT"
 
-# MySQL runs this only when its data directory is empty (first start).
-mkdir -p "$MYSQL_INITDB"
-cp "$DIST/mysql2.sql" "$MYSQL_INITDB/01-ejabberd.sql"
-chmod 644 "$MYSQL_INITDB/01-ejabberd.sql"
+# PostgreSQL runs this only when its data directory is empty (first start);
+# the copy of an older MySQL database loads it again before a retry.
+mkdir -p "$POSTGRES_INITDB"
+cp "$DIST/pg.sql" "$POSTGRES_INITDB/01-ejabberd.sql"
+chmod 644 "$POSTGRES_INITDB/01-ejabberd.sql"
 
 if [ -n "$PUBLIC_URL" ]; then
   log "rendered for one origin $PUBLIC_URL (xmpp domain $XMPP_DOMAIN, base app slug $BASE_APP_DOMAIN_NAME)"

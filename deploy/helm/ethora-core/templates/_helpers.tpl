@@ -59,8 +59,8 @@ app.kubernetes.io/component: {{ .component }}
 {{- if and (not .Values.mongo.enabled) (not .Values.external.mongo.uri) -}}
 {{- fail "mongo.enabled is false: set external.mongo.uri" -}}
 {{- end -}}
-{{- if and (not .Values.mysql.enabled) (not .Values.external.mysql.host) -}}
-{{- fail "mysql.enabled is false: set external.mysql.host" -}}
+{{- if and (not .Values.postgres.enabled) (not .Values.external.postgres.host) -}}
+{{- fail "postgres.enabled is false: set external.postgres.host" -}}
 {{- end -}}
 {{- if and (not .Values.redis.enabled) (not .Values.external.redis.host) -}}
 {{- fail "redis.enabled is false: set external.redis.host" -}}
@@ -103,8 +103,8 @@ the same files.
   env:
     - name: CONFIG_OUT_DIR
       value: /out/config
-    - name: MYSQL_INITDB_DIR
-      value: /out/mysql-initdb
+    - name: POSTGRES_INITDB_DIR
+      value: /out/postgres-initdb
     # Every secret comes from the Secret; nothing needs to be stored.
     - name: SECRETS_DIR
       value: /tmp/secrets
@@ -112,11 +112,27 @@ the same files.
     - name: config
       mountPath: /out/config
     {{- if .initdb }}
-    - name: mysql-initdb
-      mountPath: /out/mysql-initdb
+    - name: postgres-initdb
+      mountPath: /out/postgres-initdb
     {{- end }}
   resources:
     requests: { cpu: 10m, memory: 16Mi }
+{{- end -}}
+
+{{/*
+MySQL, the database of installs from chart releases before PostgreSQL (26.11
+and earlier). Kept while mysql.enabled is true, or "auto" (the default) and
+the PVC of the bundled MySQL still exists, so the xmpp pod's postgres-migrate
+step can copy it; renders "true" or "". Delete the PVC once the copy is done
+(README, Upgrading from MySQL) and the StatefulSet goes with the next upgrade.
+*/}}
+{{- define "ethora.mysqlKept" -}}
+{{- $v := .Values.mysql.enabled -}}
+{{- if kindIs "bool" $v -}}
+{{- if $v -}}true{{- end -}}
+{{- else if lookup "v1" "PersistentVolumeClaim" .Release.Namespace (printf "data-%s-mysql-0" (include "ethora.fullname" .)) -}}
+true
+{{- end -}}
 {{- end -}}
 
 {{- define "ethora.configVolume" -}}

@@ -145,9 +145,10 @@ which are idempotent. To move to a newer line change the three image tags.
 
 ### Data
 
-The named volumes are `<app uuid>_mongo`, `_mysql`, `_minio`, `_redis`
+The named volumes are `<app uuid>_mongo`, `_postgres`, `_minio`, `_redis`
 (see "Where the data is" in the bundle README; the backup commands apply
-with these names). `/data/coolify/applications/<app uuid>/.env` holds every
+with these names; `_mysql` is the data of releases before PostgreSQL, kept
+for a rollback until the next release). `/data/coolify/applications/<app uuid>/.env` holds every
 secret; Coolify keeps a copy in its database.
 
 ## Way 2: one-click template (draft)

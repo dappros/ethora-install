@@ -21,7 +21,7 @@ services:
     # before landing on the compose-relative literal. Without this fallback,
     # a `compose up` from a shell that hasn't sourced the *updated* .deploy.env
     # will silently shift the mount to a different path and reinitialize
-    # MySQL/Mongo/MinIO/Redis from empty - we lost a customer's MUC state
+    # PostgreSQL/Mongo/MinIO/Redis from empty - we lost a customer's MUC state
     # this way (their EJABBERD_DIR-based path differed from compose's `./`).
     volumes:
       - ${MONGO_DATA_DIR:?MONGO_DATA_DIR must be an absolute path - source deploy/.deploy.env (setup-env.sh sets it). No relative default, so data can never land under the git tree.}:/data/db
@@ -146,13 +146,44 @@ services:
     networks:
       - ethora-network
 
-  # MySQL - Database for Ejabberd
+  # PostgreSQL - ejabberd's database (accounts, rosters, MUC rooms, the
+  # message archive). The pgvector image the ai module runs too, so one image
+  # serves both. pg.sql (ejabberd-docker source, not data) creates the schema
+  # on the first start of an empty data directory; later schema changes are
+  # ejabberd's own (update_sql_schema). POSTGRES_PASSWORD is applied on that
+  # first start only; a changed value is pushed to the role by
+  # scripts/ensure-ejabberd-postgres.sh (ALTER USER), nothing is reinitialised.
+  postgres:
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg16}
+    volumes:
+      - ${EJABBERD_DIR:-./ejabberd-docker}/docker/pg.sql:/docker-entrypoint-initdb.d/01-ejabberd.sql:ro
+      - ${POSTGRES_DATA_DIR:?POSTGRES_DATA_DIR must be an absolute path - source deploy/.deploy.env (setup-env.sh sets it). No relative default, so data can never land under the git tree.}:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: ejabberd
+      POSTGRES_DB: ejabberd
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    restart: always
+    networks:
+      - ethora-network
+    healthcheck:
+      # -h 127.0.0.1: the first start runs a socket-only server while it
+      # initialises; only the real one listens on TCP.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ejabberd -d ejabberd"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # MySQL - the database ejabberd ran on before PostgreSQL. Kept for one
+  # release under a profile, so update.sh can start it once to copy its data
+  # into postgres (scripts/migrate-ejabberd-mysql-to-postgres.sh); it is never
+  # started otherwise and goes away with the next release. The data directory
+  # is left untouched for a rollback.
   mysql:
     image: mysql:8.1.0
-    # MYSQL_EXTRA_ARGS comes from .deploy.env (databases.mysql.performance_schema
-    # in deploy.yml, written by refresh-deploy-env.sh): "--performance-schema=OFF"
-    # or empty.
-    command: --default-authentication-plugin=mysql_native_password ${MYSQL_EXTRA_ARGS:-}
+    profiles: ["mysql-migration"]
+    command: --default-authentication-plugin=mysql_native_password --performance-schema=OFF
     # mysql2.sql is ejabberd-docker source (not data); keep EJABBERD_DIR for it.
     # /var/lib/mysql is the live database state: use MYSQL_DATA_DIR which
     # setup-env.sh resolves to a clearer location ($ROOT_DIR/data/mysql for
@@ -173,15 +204,15 @@ services:
     ports:
       - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
       # Allow ejabberd (separate container) to connect as root on fresh installs.
       # NOTE: this only applies on first DB init (when /var/lib/mysql is empty).
       MYSQL_ROOT_HOST: "%"
-    restart: always
+    restart: "no"
     networks:
       - ethora-network
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -223,7 +254,8 @@ services:
       - "127.0.0.1:5443:5443"
     restart: always
     depends_on:
-      - mysql
+      postgres:
+        condition: service_healthy
     networks:
       - ethora-network
     healthcheck:

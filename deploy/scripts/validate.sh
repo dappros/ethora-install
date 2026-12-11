@@ -334,7 +334,7 @@ log "Checking port availability..."
 #
 # IMPORTANT: don't rely on `docker-compose ps` here; depending on environment/paths it can error before showing status.
 is_ethora_stack_running=false
-if docker ps --format '{{.Names}}' 2>/dev/null | grep -Eq '^(deploy_mongo_1|deploy_mysql_1|deploy_redis-server_1|deploy_minio_1|deploy_xmpp_1)$'; then
+if docker ps --format '{{.Names}}' 2>/dev/null | grep -Eq '^(deploy_mongo_1|deploy_postgres_1|deploy-postgres-1|deploy_redis-server_1|deploy_minio_1|deploy_xmpp_1)$'; then
     is_ethora_stack_running=true
 fi
 
@@ -344,7 +344,7 @@ else
 
 # Get ports from config if available, otherwise use defaults
 MONGO_PORT=$(yq eval '.databases.mongo.port' "$CONFIG_FILE" 2>/dev/null || echo "27017")
-MYSQL_PORT=$(yq eval '.databases.mysql.port' "$CONFIG_FILE" 2>/dev/null || echo "3306")
+POSTGRES_PORT=$(yq eval '.databases.postgres.port // 5432' "$CONFIG_FILE" 2>/dev/null || echo "5432")
 REDIS_PORT=$(yq eval '.databases.redis.port' "$CONFIG_FILE" 2>/dev/null || echo "6379")
 BACKEND_PORT=$(yq eval '.services.backend.port' "$CONFIG_FILE" 2>/dev/null || echo "8080")
 AI_SERVICE_PORT=$(yq eval '.services.ai_service.port' "$CONFIG_FILE" 2>/dev/null || echo "8013")
@@ -354,7 +354,7 @@ DOCS_PARSE_PORT=$(yq eval '.services.docs_parse_service.port' "$CONFIG_FILE" 2>/
 # In production, nginx is expected to bind 80/443. For certbot standalone, nginx will be stopped temporarily.
 PORTS=(
     "$MONGO_PORT"
-    "$MYSQL_PORT"
+    "$POSTGRES_PORT"
     "$REDIS_PORT"
     "8000"  # Crawler
     "$BACKEND_PORT"

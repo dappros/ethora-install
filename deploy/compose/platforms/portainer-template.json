@@ -36,8 +36,12 @@
           "default": "caddy"
         },
         {
+          "name": "POSTGRES_PASSWORD",
+          "label": "PostgreSQL password (leave empty to generate)"
+        },
+        {
           "name": "MYSQL_ROOT_PASSWORD",
-          "label": "MySQL root password (leave empty to generate)"
+          "label": "MySQL root password of an install from before PostgreSQL, for the one-time copy of its data (leave empty on a new install)"
         },
         {
           "name": "MINIO_ROOT_USER",

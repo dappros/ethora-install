@@ -16,7 +16,7 @@ were given.
 |---|---|
 | `~/ethora-install-shared` | the checkout you run commands from, and the only place `deploy.yml` lives |
 | `~/ethora` | the live install, rebuilt by every deploy |
-| `~/ethora-data` | your data (MongoDB, MinIO, MySQL, Redis). Back this up. |
+| `~/ethora-data` | your data (MongoDB, MinIO, PostgreSQL, Redis). Back this up. |
 
 ## Install
 

@@ -7,6 +7,9 @@ export APP_ETHORA_XMPP_SECRET="$(derive_entropy "${app_entropy_identifier}-xmpp-
 export APP_ETHORA_XMPP_JWT_SECRET="$(derive_entropy "${app_entropy_identifier}-xmpp-jwt-secret")"
 export APP_ETHORA_XMPP_ADMIN_PASSWORD="$(derive_entropy "${app_entropy_identifier}-xmpp-admin-password")"
 export APP_ETHORA_INTERNAL_REQUESTS_SECRET="$(derive_entropy "${app_entropy_identifier}-internal-requests-secret")"
+export APP_ETHORA_POSTGRES_PASSWORD="$(derive_entropy "${app_entropy_identifier}-postgres-password")"
+# The MySQL password of installs from before PostgreSQL, for the one-time copy
+# of that database (postgres-migrate); unused on a new install.
 export APP_ETHORA_MYSQL_ROOT_PASSWORD="$(derive_entropy "${app_entropy_identifier}-mysql-root-password")"
 export APP_ETHORA_MINIO_ROOT_USER="ethora-$(derive_entropy "${app_entropy_identifier}-minio-root-user" | head -c 12)"
 export APP_ETHORA_MINIO_ROOT_PASSWORD="$(derive_entropy "${app_entropy_identifier}-minio-root-password")"

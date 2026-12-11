@@ -6,7 +6,7 @@
 # (${MONGO_DATA_DIR:?...}). That is deliberate: a relative default is how live
 # data ended up inside the git tree, and how a deploy silently brought a database
 # up on the wrong copy. The cost is that compose refuses to interpolate the file
-# at all - even for `down`, `ps` or `logs` - unless all four are set. Scripts that
+# at all - even for `down`, `ps` or `logs` - unless all of them are set. Scripts that
 # shell out to compose therefore have to load them first, including when they are
 # run standalone (health-check.sh, maintain.sh, init-services.sh) or before
 # setup-env.sh has ever written .deploy.env (install.sh teardown/cleanup).
@@ -34,7 +34,7 @@ ethora_load_data_env() {
         deploy_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)"
     fi
 
-    # Read .deploy.env in a subshell and take ONLY these five values. Sourcing it
+    # Read .deploy.env in a subshell and take ONLY these values. Sourcing it
     # into the caller would also clobber ROOT_DIR/SOURCE_ROOT/domains/secrets with
     # a previous install's values, which install.sh has already resolved from
     # deploy.yml by the time it needs this.
@@ -44,13 +44,13 @@ ethora_load_data_env() {
         persisted="$(
             # shellcheck disable=SC1090
             source "$env_file" >/dev/null 2>&1
-            printf '%s\n%s\n%s\n%s\n%s\n%s\n' \
+            printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
                 "${DATA_DIR:-}" "${MONGO_DATA_DIR:-}" "${MINIO_DATA_DIR:-}" \
-                "${MYSQL_DATA_DIR:-}" "${REDIS_DATA_DIR:-}" "${MINIO_IMAGE:-}"
+                "${POSTGRES_DATA_DIR:-}" "${MYSQL_DATA_DIR:-}" "${REDIS_DATA_DIR:-}" "${MINIO_IMAGE:-}"
         )" || persisted=""
     fi
 
-    local names=(DATA_DIR MONGO_DATA_DIR MINIO_DATA_DIR MYSQL_DATA_DIR REDIS_DATA_DIR MINIO_IMAGE)
+    local names=(DATA_DIR MONGO_DATA_DIR MINIO_DATA_DIR POSTGRES_DATA_DIR MYSQL_DATA_DIR REDIS_DATA_DIR MINIO_IMAGE)
     while IFS= read -r line; do
         [ "$i" -lt "${#names[@]}" ] || break
         # Only fill in what the environment has not already set.
@@ -63,13 +63,14 @@ ethora_load_data_env() {
     DATA_DIR="${DATA_DIR:-$(_ethora_deploy_home)/ethora-data}"
     : "${MONGO_DATA_DIR:=$DATA_DIR/mongo}"
     : "${MINIO_DATA_DIR:=$DATA_DIR/minio}"
+    : "${POSTGRES_DATA_DIR:=$DATA_DIR/postgres}"
     : "${MYSQL_DATA_DIR:=$DATA_DIR/mysql}"
     : "${REDIS_DATA_DIR:=$DATA_DIR/redis}"
-    export DATA_DIR MONGO_DATA_DIR MINIO_DATA_DIR MYSQL_DATA_DIR REDIS_DATA_DIR
+    export DATA_DIR MONGO_DATA_DIR MINIO_DATA_DIR POSTGRES_DATA_DIR MYSQL_DATA_DIR REDIS_DATA_DIR
     export MINIO_IMAGE="${MINIO_IMAGE:-docker.io/dappros/minio:RELEASE.2025-09-07T16-13-09Z}"
 
     local var val
-    for var in MONGO_DATA_DIR MINIO_DATA_DIR MYSQL_DATA_DIR REDIS_DATA_DIR; do
+    for var in MONGO_DATA_DIR MINIO_DATA_DIR POSTGRES_DATA_DIR MYSQL_DATA_DIR REDIS_DATA_DIR; do
         eval "val=\${$var}"
         case "$val" in
             /*) ;;

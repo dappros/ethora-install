@@ -16,7 +16,8 @@
 # Resolution matches docker-compose.enterprise.yml's defaults:
 #   ${BACKEND_DATA_DIR:-./ethora-backend/infra/docker/data}/mongo:/data/db
 #   ${BACKEND_DATA_DIR:-./ethora-backend/infra/docker/data}/minio:/data
-#   ${EJABBERD_DIR:-./ejabberd-docker}/docker-data/my-sql:/var/lib/mysql
+#   ${POSTGRES_DATA_DIR}:/var/lib/postgresql/data
+#   ${EJABBERD_DIR:-./ejabberd-docker}/docker-data/my-sql:/var/lib/mysql (before PostgreSQL)
 #
 # (compose's `./` resolves relative to the compose file's directory, i.e.
 # $DEPLOY_DIR, so we replicate that here.)
@@ -42,19 +43,20 @@ SENTINEL_NAME=".ETHORA-DO-NOT-DELETE-PRODUCTION-DATA.md"
 # writer in sync with whatever location docker actually mounts.
 MONGO_PATH="${MONGO_DATA_DIR:-$BACKEND_DATA_DIR_RESOLVED/mongo}"
 MINIO_PATH="${MINIO_DATA_DIR:-$BACKEND_DATA_DIR_RESOLVED/minio}"
+POSTGRES_PATH="${POSTGRES_DATA_DIR:-}"
 MYSQL_PATH="${MYSQL_DATA_DIR:-$EJABBERD_DIR_RESOLVED/docker-data/my-sql}"
 REDIS_PATH="${REDIS_DATA_DIR:-$BACKEND_DATA_DIR_RESOLVED/redis}"
 
 declare -a TARGETS=(
   "$MONGO_PATH|MongoDB|user, app, chat, and platform state for the Ethora backend"
   "$MINIO_PATH|MinIO/S3|uploaded files, media, and avatars"
-  "$MYSQL_PATH|MySQL|ejabberd XMPP server state (rosters, MUC rooms, offline messages)"
+  "$POSTGRES_PATH|PostgreSQL|ejabberd XMPP server state (accounts, rosters, MUC rooms, message archive)"
   "$REDIS_PATH|Redis|cache + queue state (durable if AOF/RDB enabled)"
 )
 
 # The sentinel is always written as a sibling file, never inside the
 # bind-mounted data dir itself: several of these official images (confirmed
-# for both mysql and mongo) run a `chown -R` over their datadir on every
+# for mysql, postgres and mongo) run a `chown -R` over their datadir on every
 # container (re)start. A host-written file in there (e.g. dropped by a
 # sudo-run install.sh, while every other file was written by the container
 # itself through Docker Desktop's bind-mount identity mapping) trips a real
@@ -121,9 +123,16 @@ EOF
   chmod 0644 "$target" 2>/dev/null || true
 }
 
+# The MySQL directory of an install that ran releases before PostgreSQL: kept
+# (rollback, and update.sh copies it into postgres once), so it stays marked.
+if [ -d "$MYSQL_PATH" ] && [ -n "$(ls -A "$MYSQL_PATH" 2>/dev/null | head -1)" ]; then
+  TARGETS+=("$MYSQL_PATH|MySQL|ejabberd state of releases before PostgreSQL (copied into PostgreSQL by update.sh; kept for a rollback)")
+fi
+
 echo "[ensure-data-sentinels] Writing sentinels next to stateful data directories:"
 for entry in "${TARGETS[@]}"; do
   IFS='|' read -r dir service what <<< "$entry"
+  [ -n "$dir" ] || continue
   write_sentinel "$dir" "$service" "$what"
   echo "  $service:  ${dir%/}-$SENTINEL_NAME"
 done

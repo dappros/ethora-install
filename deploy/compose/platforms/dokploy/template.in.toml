@@ -21,7 +21,7 @@ xmpp_secret = "${password:32}"
 xmpp_jwt_secret = "${password:64}"
 xmpp_admin_password = "${password:24}"
 internal_requests_secret = "${password:32}"
-mysql_root_password = "${password:32}"
+postgres_password = "${password:32}"
 minio_root_user = "ethora${password:12}"
 minio_root_password = "${password:32}"
 ai_service_secret = "${password:32}"
@@ -48,7 +48,7 @@ secret_for_files_encryption = "${hash:64}:${hash:32}"
 # to uptime:8099 behind a basic-auth middleware, and api.<root>/push/ to
 # push:8098 with the prefix stripped; the calls module is not part of this
 # template, since it publishes host ports, which Dokploy templates cannot). ADMIN_EMAIL
-# is the admin login; ADMIN_PASSWORD its initial password. MYSQL_ROOT_PASSWORD
+# is the admin login; ADMIN_PASSWORD its initial password. POSTGRES_PASSWORD
 # and MINIO_ROOT_* are written into the databases on the first start and must
 # not change after it.
 env = [
@@ -68,7 +68,10 @@ env = [
   "SECRET_FOR_FILES_ENCRYPTION=${secret_for_files_encryption}",
   "XMPP_ADMIN_PASSWORD=${xmpp_admin_password}",
   "INTERNAL_REQUESTS_SECRET=${internal_requests_secret}",
-  "MYSQL_ROOT_PASSWORD=${mysql_root_password}",
+  "POSTGRES_PASSWORD=${postgres_password}",
+  # Installs from before PostgreSQL only: their MySQL root password stays in
+  # Dokploy's environment from the earlier template, for the one-time copy.
+  "MYSQL_ROOT_PASSWORD=",
   "MINIO_ROOT_USER=${minio_root_user}",
   "MINIO_ROOT_PASSWORD=${minio_root_password}",
   "AI_SERVICE_SECRET=${ai_service_secret}",
@@ -186,6 +189,10 @@ filePath = "/scripts/ai-pg-schema.js"
 [[config.mounts]]
 filePath = "/scripts/module-start.sh"
 @content scripts/module-start.sh
+
+[[config.mounts]]
+filePath = "/scripts/migrate-ejabberd-mysql-to-postgres.sh"
+@content scripts/migrate-ejabberd-mysql-to-postgres.sh
 
 [[config.mounts]]
 filePath = "/templates/backend.env.template"

@@ -267,6 +267,10 @@ while :; do
   bad=""
   for s in api xmpp frontend; do h="$(health "$s" || true)"; case "$h" in healthy|running) ;; *) bad="$bad $s=${h:-missing}" ;; esac; done
   [ -n "$bad" ] || break
+  # The one-time copy of ejabberd's database from MySQL into PostgreSQL
+  # (postgres-migrate, this release) takes as long as the data is big; xmpp
+  # waits for it, so the clock starts over while it runs.
+  [ "$(health postgres-migrate || true)" != running ] || deadline=$(( $(date +%s) + CHECK_TIMEOUT ))
   [ "$(date +%s)" -lt "$deadline" ] || fail "not healthy after ${CHECK_TIMEOUT}s:$bad (docker compose ps, docker compose logs api)"
   sleep 5
 done

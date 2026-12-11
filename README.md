@@ -81,7 +81,7 @@ What you get:
 | XMPP server (ejabberd with the Ethora modules) | `dappros/ethora-xmpp` | `xmpp.<root>` |
 | File storage | MinIO | `files.<root>` |
 | Chat attachments (members only) | served by the API | `secure-files.<root>` |
-| MongoDB, MySQL, Redis | stock images | internal |
+| MongoDB, PostgreSQL, Redis | stock images | internal |
 
 ## Prefer Docker Compose?
 
@@ -151,7 +151,7 @@ Enterprise: [sales@ethora.com](mailto:sales@ethora.com).
 |---|---|
 | `~/ethora-install-shared` | this checkout, and the only `deploy.yml` |
 | `~/ethora` | the live install (rebuilt by every update) |
-| `~/ethora-data` | your data: MongoDB, MinIO, MySQL, Redis. Back this up. |
+| `~/ethora-data` | your data: MongoDB, MinIO, PostgreSQL, Redis. Back this up. |
 
 Useful commands:
 

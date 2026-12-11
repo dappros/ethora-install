@@ -163,7 +163,7 @@ main() {
     log "Checking Docker services..."
     
     check_docker_service "deploy_mongo_1" "mongo"
-    check_docker_service "deploy_mysql_1" "mysql"
+    check_docker_service "deploy_postgres_1" "postgres"
     check_docker_service "deploy_redis-server_1" "redis-server"
     check_docker_service "deploy_minio_1" "minio"
     check_docker_service "deploy_xmpp_1" "xmpp"

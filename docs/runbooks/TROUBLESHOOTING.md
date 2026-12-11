@@ -99,35 +99,29 @@ Some legacy Ejabberd images do not publish an ARM64 manifest. For ARM64 hosts/VM
 
 This avoids installation failures on Apple Silicon / ARM64 environments.
 
-## 4e. Ejabberd MySQL auth fails: `Access denied for user 'root'@'<container-ip>' (using password: YES)`
+## 4e. ejabberd cannot log in to PostgreSQL: `password authentication failed for user "ejabberd"`
 
 **Symptoms** (in `docker logs deploy-xmpp-1`):
-- `p1_mysql_conn: init error 1045: ... Access denied for user 'root'@'172.x.x.x' (using password: YES)`
-- `:mysql connection failed ... Retry after: 5 seconds`
+- `pgsql connection failed ... invalid_password ... password authentication failed for user "ejabberd" ... Retry after: 5 seconds`
 
-**Cause**:
-- The official `mysql` image creates `root@localhost` by default. Since ejabberd runs in a *different* container, it connects as `root@<container-ip>` and MySQL rejects it (even if the password is correct).
-- This is especially common when you have a persistent MySQL data dir (`ejabberd-docker/docker-data/my-sql/`): init scripts/env only run on the very first start.
+**Cause**: the password of the `ejabberd` role inside the data directory
+differs from `POSTGRES_PASSWORD` in `deploy/.deploy.env`. The image applies
+`POSTGRES_PASSWORD` on the first start only; a changed `.deploy.env`, or a data
+directory copied from another host, keeps the old one.
 
-**Fix (recommended, fresh installs)**:
-- Ensure `deploy/docker-compose.enterprise.yml` includes:
-  - `MYSQL_ROOT_HOST: "%"`
-
-**Fix (existing installs with an already-initialized MySQL volume)**:
-- Create/repair `root@'%'` inside the MySQL container (important: `CREATE USER IF NOT EXISTS` does **not** update an existing password), then restart `xmpp`:
+**Fix**: `update.sh` runs `scripts/ensure-ejabberd-postgres.sh`, which checks
+the login with the install's password, sets it with `ALTER USER` over the
+container's local connection when it differs, and loads the schema when it is
+missing. By hand, from the install root:
 
 ```bash
-sudo bash -lc 'source "/home/ubuntu/ethora/deploy/.deploy.env"; \
-  docker exec -i deploy-mysql-1 mysql -uroot -p"$MYSQL_ROOT_PASSWORD" \
-  -e "CREATE USER IF NOT EXISTS '\''root'\''@'\''%'\'' IDENTIFIED WITH mysql_native_password BY '\''$MYSQL_ROOT_PASSWORD'\''; \
-      ALTER USER '\''root'\''@'\''%'\'' IDENTIFIED WITH mysql_native_password BY '\''$MYSQL_ROOT_PASSWORD'\''; \
-      GRANT ALL PRIVILEGES ON *.* TO '\''root'\''@'\''%'\'' WITH GRANT OPTION; \
-      FLUSH PRIVILEGES; \
-      SELECT user,host,plugin FROM mysql.user WHERE user='\''root'\'';"'
-
-sudo bash -lc 'source "/home/ubuntu/ethora/deploy/.deploy.env"; \
-  docker-compose -f "/home/ubuntu/ethora/deploy/docker-compose.enterprise.yml" restart xmpp'
+sudo bash deploy/scripts/ensure-ejabberd-postgres.sh
+docker compose -f deploy/docker-compose.enterprise.yml restart xmpp
 ```
+
+(Releases before PostgreSQL: the MySQL `root@'%'` account missing from an old
+data directory was the usual cause of `init error 1045`; that data is only
+read by the one-time copy into PostgreSQL now.)
 
 ## 4f. Update stops at "Starting/refreshing docker services": MinIO image cannot be pulled from quay.io
 
@@ -236,10 +230,10 @@ This is almost always a **room existence mismatch**:
 
 If uptime shows `local:xmpp_muc_echo` as red, common failure modes and the *right* mental model:
 
-- **MySQL vs Mnesia**
-  - Ethora uses **MySQL** for persistent Ejabberd data (MAM, MUC room metadata, users, etc).
+- **PostgreSQL vs Mnesia**
+  - Ethora uses **PostgreSQL** for persistent Ejabberd data (MAM, MUC room metadata, users, etc).
   - Ejabberd still uses **Mnesia for small runtime/online-state tables** (for example `muc_online_room`).
-  - This is normal: “MySQL everywhere” for persistence does **not** mean “no Mnesia at all”.
+  - This is normal: “SQL everywhere” for persistence does **not** mean “no Mnesia at all”.
 
 - **Symptom: `XMPP_ROOM_CREATE_FAILED` with `{error,"Database error"}`**
   - This can happen when using Ejabberd admin commands / HTTP API room creation (`create_room*` / `create_room_with_opts`) and Ejabberd returns a generic error.
@@ -317,21 +311,19 @@ notifications for it stop. Other members-only rooms may answer
 `<registration-required/>` for users who are members in Mongo. It appears
 after an `update.sh` that restarted the xmpp container.
 
-**Cause**: the stock ejabberd MySQL schema keys `muc_room` on the first 75
-characters of the room name. A 1:1 room is named `app_user1-app_user2` (99
-characters) and the id of the second user starts at character 76, so every
-1:1 room of the same first member was one row to MySQL: ejabberd persisted
-one of them, kept the others only in memory, and lost them at the next
-restart while the chats stayed in Mongo.
+**Cause** (releases before PostgreSQL): the stock ejabberd MySQL schema keyed
+`muc_room` on the first 75 characters of the room name. A 1:1 room is named
+`app_user1-app_user2` (99 characters) and the id of the second user starts at
+character 76, so every 1:1 room of the same first member was one row to MySQL:
+ejabberd persisted one of them, kept the others only in memory, and lost them
+at the next restart while the chats stayed in Mongo.
 
-**Fix**: 2610 widens the index prefixes to 191 characters
-(`ejabberd-docker/docker/mysql2.sql` for new databases,
-`scripts/ensure-ejabberd-sql-schema.sh` for existing ones, run by
-`update.sh`) and recreates the lost rooms from Mongo through the
-`reconcile-muc-rooms` data migration. Both run on the next update. By hand:
+**Fix**: PostgreSQL indexes whole values, so the move to PostgreSQL (2610)
+ends this (2610's MySQL schema had already widened the prefixes to 191
+characters); the rooms lost before it are recreated from Mongo through the
+`reconcile-muc-rooms` data migration, which runs on the next update. By hand:
 
 ```bash
-sudo bash deploy/scripts/ensure-ejabberd-sql-schema.sh          # widen the indexes (idempotent, online)
 sudo bash deploy/scripts/run-migrations.sh --only reconcile-muc-rooms --force   # recreate rooms, set affiliations
 ```
 

@@ -6,7 +6,7 @@
 # published by .github/workflows/release-images.yml.
 #
 # Host networking on purpose: the rendered backend .env points at
-# localhost for Mongo, Redis, MySQL and MinIO (the enterprise compose file
+# localhost for Mongo, Redis, PostgreSQL and MinIO (the enterprise compose file
 # publishes their ports on the host), and nginx proxies to 127.0.0.1:8080.
 # Nothing in the env rendering has to change between source mode and image
 # mode; the only difference is what runs the code.
@@ -28,7 +28,7 @@
 
 # Own compose project. The enterprise, AI and uptime compose files share the
 # default project (the deploy/ directory name); if this stack ran under that
-# same project, any `up --remove-orphans` would treat Mongo, XMPP, MySQL,
+# same project, any `up --remove-orphans` would treat Mongo, XMPP, PostgreSQL,
 # Redis, MinIO and the rest as orphans of THIS file and delete them. Never
 # run this file without this name, and never pass --remove-orphans.
 name: ethora-api

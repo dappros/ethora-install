@@ -236,8 +236,8 @@ fi
 # Check MongoDB
 check_service "MongoDB" "docker-compose -f $DEPLOY_DIR/docker-compose.enterprise.yml exec -T mongo mongosh --eval 'db.adminCommand(\"ping\")' --quiet"
 
-# Check MySQL
-check_service "MySQL" "docker-compose -f $DEPLOY_DIR/docker-compose.enterprise.yml exec -T mysql mysqladmin ping -h localhost -u root -p\"$MYSQL_ROOT_PASSWORD\" --silent"
+# Check PostgreSQL (ejabberd's database)
+check_service "PostgreSQL" "docker-compose -f $DEPLOY_DIR/docker-compose.enterprise.yml exec -T postgres pg_isready -h 127.0.0.1 -U ejabberd -d ejabberd"
 
 # Check Redis
 check_service "Redis" "docker-compose -f $DEPLOY_DIR/docker-compose.enterprise.yml exec -T redis-server redis-cli ping"

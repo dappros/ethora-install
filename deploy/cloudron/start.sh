@@ -12,8 +12,10 @@
 #   /app/data/ejabberd   ejabberd's Mnesia database and HTTP uploads
 #   /app/data/env.sh     optional operator settings, sourced on every start
 #                        (any variable of deploy/compose/.env.example)
-# MongoDB, MySQL and Redis are Cloudron addons; the chat archive shares the
-# app's one MongoDB database.
+# MongoDB, PostgreSQL and Redis are Cloudron addons; the chat archive shares
+# the app's one MongoDB database. The MySQL addon is the database of package
+# versions before PostgreSQL: still declared for one version, so its data can
+# be copied into PostgreSQL on the first start of this one (below).
 set -eu
 
 log() { echo "[ethora] $*"; }
@@ -60,11 +62,11 @@ mkdir -p /run/ethora /tmp/ethora-uploads \
   export ETHORA_MONGO_URI="$CLOUDRON_MONGODB_URL"
   export ETHORA_CHAT_DATABASE_URI="$CLOUDRON_MONGODB_URL"
   export MONGO_DB="$CLOUDRON_MONGODB_DATABASE"
-  export ETHORA_MYSQL_HOST="$CLOUDRON_MYSQL_HOST"
-  export ETHORA_MYSQL_PORT="$CLOUDRON_MYSQL_PORT"
-  export ETHORA_MYSQL_USER="$CLOUDRON_MYSQL_USERNAME"
-  export ETHORA_MYSQL_DATABASE="$CLOUDRON_MYSQL_DATABASE"
-  export MYSQL_ROOT_PASSWORD="$CLOUDRON_MYSQL_PASSWORD"
+  export ETHORA_POSTGRES_HOST="$CLOUDRON_POSTGRESQL_HOST"
+  export ETHORA_POSTGRES_PORT="$CLOUDRON_POSTGRESQL_PORT"
+  export ETHORA_POSTGRES_USER="$CLOUDRON_POSTGRESQL_USERNAME"
+  export ETHORA_POSTGRES_DATABASE="$CLOUDRON_POSTGRESQL_DATABASE"
+  export POSTGRES_PASSWORD="$CLOUDRON_POSTGRESQL_PASSWORD"
   export ETHORA_REDIS_HOST="$CLOUDRON_REDIS_HOST"
   export ETHORA_REDIS_PORT="$CLOUDRON_REDIS_PORT"
   # In-app processes, on loopback.
@@ -73,22 +75,43 @@ mkdir -p /run/ethora /tmp/ethora-uploads \
   export ETHORA_API_URL=http://127.0.0.1:8080
   export ETHORA_FRONTEND_URL=http://127.0.0.1:8081
   # Everything runs as the cloudron user.
-  export API_UID=1000 XMPP_UID=1000 MYSQL_UID=1000 MINIO_UID=1000 FRONTEND_UID=1000
-  export CONFIG_OUT_DIR=/run/ethora/config SECRETS_DIR=/app/data/secrets MYSQL_INITDB_DIR=/run/ethora/mysql-initdb
+  export API_UID=1000 XMPP_UID=1000 POSTGRES_UID=1000 MYSQL_UID=1000 MINIO_UID=1000 FRONTEND_UID=1000
+  export CONFIG_OUT_DIR=/run/ethora/config SECRETS_DIR=/app/data/secrets POSTGRES_INITDB_DIR=/run/ethora/postgres-initdb
 
   /bin/sh /ethora/scripts/render-config.sh
 )
 
 # ------------------------------------------------------- ejabberd schema --
-# The compose bundle's MySQL loads it on first start; here the database is
-# the addon's, so load it once, into the addon's database name.
-mysql_cli() {
-  MYSQL_PWD="$CLOUDRON_MYSQL_PASSWORD" mysql -h "$CLOUDRON_MYSQL_HOST" -P "$CLOUDRON_MYSQL_PORT" \
-    -u "$CLOUDRON_MYSQL_USERNAME" "$CLOUDRON_MYSQL_DATABASE" "$@"
+# The compose bundle's PostgreSQL loads it on first start; here the database
+# is the addon's, so load it once (pg.sql: ejabberd's schema plus the Ethora
+# modules' table).
+psql_cli() {
+  PGPASSWORD="$CLOUDRON_POSTGRESQL_PASSWORD" psql -v ON_ERROR_STOP=1 -qAt -h "$CLOUDRON_POSTGRESQL_HOST" -p "$CLOUDRON_POSTGRESQL_PORT" \
+    -U "$CLOUDRON_POSTGRESQL_USERNAME" -d "$CLOUDRON_POSTGRESQL_DATABASE" "$@"
 }
-if [ -z "$(mysql_cli -N -e "SHOW TABLES LIKE 'users'")" ]; then
-  log "loading the ejabberd schema into $CLOUDRON_MYSQL_DATABASE"
-  sed -e '/^CREATE DATABASE /d' -e '/^USE /d' /ethora-dist/mysql2.sql | mysql_cli
+if [ "$(psql_cli -c "SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename='users'")" != 1 ]; then
+  log "loading the ejabberd schema into $CLOUDRON_POSTGRESQL_DATABASE"
+  psql_cli -f /ethora-dist/pg.sql >/dev/null
+fi
+
+# -------------------------------------------------- copy from MySQL --
+# Package versions before this one kept ejabberd's data in the MySQL addon.
+# While that addon is still declared and holds an ejabberd database, copy it
+# into PostgreSQL once (the bundle's script, local mode; it ends at once when
+# the copy is already recorded in PostgreSQL). ejabberd is not running yet.
+if [ -n "${CLOUDRON_MYSQL_HOST:-}" ]; then
+  mysql_cli() {
+    MYSQL_PWD="$CLOUDRON_MYSQL_PASSWORD" mysql -h "$CLOUDRON_MYSQL_HOST" -P "$CLOUDRON_MYSQL_PORT" \
+      -u "$CLOUDRON_MYSQL_USERNAME" "$CLOUDRON_MYSQL_DATABASE" "$@"
+  }
+  if [ -n "$(mysql_cli -N -e "SHOW TABLES LIKE 'users'" 2>/dev/null)" ]; then
+    MYSQL_HOST="$CLOUDRON_MYSQL_HOST" MYSQL_TCP_PORT="$CLOUDRON_MYSQL_PORT" MYSQL_PWD="$CLOUDRON_MYSQL_PASSWORD" \
+    PGHOST="$CLOUDRON_POSTGRESQL_HOST" PGPORT="$CLOUDRON_POSTGRESQL_PORT" PGUSER="$CLOUDRON_POSTGRESQL_USERNAME" \
+    PGPASSWORD="$CLOUDRON_POSTGRESQL_PASSWORD" PGDATABASE="$CLOUDRON_POSTGRESQL_DATABASE" \
+      bash /ethora/scripts/migrate-ejabberd-mysql-to-postgres.sh \
+        --mysql-user "$CLOUDRON_MYSQL_USERNAME" --mysql-db "$CLOUDRON_MYSQL_DATABASE" \
+        --pg-user "$CLOUDRON_POSTGRESQL_USERNAME" --pg-db "$CLOUDRON_POSTGRESQL_DATABASE" --schema /ethora-dist/pg.sql
+  fi
 fi
 
 # ------------------------------------------------------- ejabberd home --

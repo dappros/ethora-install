@@ -148,7 +148,7 @@ cat <<EOM
 Ethora $([ -n "$A_PAID" ] && echo Enterprise || echo Core) is installed. Web app and admin panel: $APP_URL
 Settings: $BUNDLE/.env (then: docker compose up -d --force-recreate)
 Update:   admin panel, Server settings > System, or: cd $BUNDLE && sudo ./update.sh
-Data:     Docker volumes ethora_mongo, ethora_mysql, ethora_minio, ethora_redis,
+Data:     Docker volumes ethora_mongo, ethora_postgres, ethora_minio, ethora_redis,
           ethora_caddy-data, ethora_secrets (backup steps: $BUNDLE/README.md)
 Docs:     https://github.com/dappros/ethora-install
 ********************************************************************************

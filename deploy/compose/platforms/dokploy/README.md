@@ -173,9 +173,10 @@ newer line change the three `ETHORA_*_IMAGE` tags in the environment.
 
 ### Data
 
-The named volumes are `<app name>_mongo`, `_mysql`, `_minio`, `_redis`
+The named volumes are `<app name>_mongo`, `_postgres`, `_minio`, `_redis`
 (see "Where the data is" in the bundle README; the backup commands apply
-with these names). `/etc/dokploy/compose/<app name>/code/deploy/compose/.env`
+with these names; `_mysql` is the data of releases before PostgreSQL, kept
+for a rollback until the next release). `/etc/dokploy/compose/<app name>/code/deploy/compose/.env`
 holds every secret; Dokploy keeps a copy in its database. Deleting the
 service in Dokploy removes the directory but not the volumes.
 
