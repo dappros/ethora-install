@@ -40,6 +40,14 @@ license:
   callHome: true
   serverUrl: ""
 
+# Community pages (app.<root>/community/, served by the API): public forum
+# pages built from an App's chats, with an AI assistant. Licensed (the key
+# must carry the `community` feature) and off by default; `enabled` is the
+# API's default for the server switch, which a super admin can also flip on
+# the admin panel's Server settings page.
+community:
+  enabled: false
+
 # Any other variable of the installer's service templates
 # (deploy/compose/templates/*.template), e.g. POSTMARK_ENABLED: "true".
 extraSettings: {}

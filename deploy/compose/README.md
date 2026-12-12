@@ -231,6 +231,14 @@ Any variable of the installer's service templates can be added to `.env`
 (`templates/backend.env.template`, `templates/frontend.env.template`), for
 example `POSTMARK_ENABLED=true` with `POSTMARK_TOKEN=...` for e-mail.
 
+The community pages (licensed, off by default) are at
+`https://app.<root>/community/`: `COMMUNITY_ENABLED=true` (or
+`./configure.sh --community`) sets the API's default for the server switch,
+which a super admin can also flip on the admin panel's Server settings page.
+`COMMUNITY_HOSTS` (`--community-hosts forum.example.com,...`) adds custom host
+names that show a community at their root; the bundled Caddy gets their
+certificates.
+
 ## Where the data is
 
 Named Docker volumes (under `/var/lib/docker/volumes/` on a default host):
@@ -411,7 +419,8 @@ WebSocket upgrades allowed:
 | Host | Container and port | Paths |
 |---|---|---|
 | `api.<root>` | `api:8080` | all (block `/metrics`) |
-| `app.<root>` | `frontend:8080` | all |
+| `app.<root>` | `frontend:8080` | all but `/community` |
+| `app.<root>/community` | `api:8080` | the community pages, path kept, original `Host` header |
 | `xmpp.<root>` | `xmpp:5280` | `/ws` and `/bosh` only; never `/api` or `/admin` |
 | `files.<root>` | `minio:9000` | all, with the original `Host` header |
 | `secure-files.<root>` | `api:8080` | all, with the original `Host` header (the API serves this host itself) |
@@ -421,6 +430,7 @@ WebSocket upgrades allowed:
 | `livekit.<root>` (calls module) | `livekit:7880` | all, WebSocket upgrades allowed (the media ports and coturn are published on the host, not proxied) |
 | `mcp.<root>` (mcp module) | `mcp:3030` | all |
 | `uptime.<root>` (uptime module) | `uptime:8099` | all, behind basic auth of your proxy |
+| a community's own host (`COMMUNITY_HOSTS`) | `api:8080` | all, path prefixed with `/community`, header `X-Community-Base: /`, original `Host` header |
 
 For Coolify the exact steps (git-based application, and a draft one-click
 service template) are in `platforms/coolify/README.md`; for Dokploy

@@ -24,6 +24,7 @@ data:
   ETHORA_LICENSE_KEY: {{ .Values.license.key | quote }}
   ETHORA_LICENSE_CALL_HOME: {{ .Values.license.callHome | toString | quote }}
   ETHORA_LICENSE_SERVER_URL: {{ .Values.license.serverUrl | quote }}
+  COMMUNITY_ENABLED: {{ .Values.community.enabled | toString | quote }}
   MONGO_DB: {{ .Values.mongo.database | quote }}
   # Internal endpoints (render-config.sh): the chart's Services, or external.*.
   {{- if .Values.mongo.enabled }}
@@ -60,6 +61,8 @@ data:
   {{- end }}
   ETHORA_XMPP_URL: {{ printf "http://%s-xmpp:5280" $fn | quote }}
   ETHORA_API_URL: {{ printf "http://%s-api:8080" $fn | quote }}
+  # Where the API fetches the community pages' chat bundle (<this>/community-client).
+  ETHORA_FRONTEND_URL: {{ printf "http://%s-frontend:8080" $fn | quote }}
   {{- range $k, $v := .Values.extraSettings }}
   {{ $k }}: {{ $v | toString | quote }}
   {{- end }}

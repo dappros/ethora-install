@@ -51,13 +51,18 @@ echo "$X" | grep -q 'path: /ws$' && echo "$X" | grep -q 'path: /bosh$' && ! echo
 A="$(doc Ingress ethora-ethora-core-api "$H")"
 echo "$A" | grep -A6 'path: /metrics' | grep -q 'name: ethora-ethora-core-frontend' && ok "api ingress: /metrics is not the API's" || fail "api /metrics route"
 echo "$A" | grep -q 'proxy-body-size: "0"' && ok "api ingress: no upload size limit" || fail "api upload annotation"
+W="$(doc Ingress ethora-ethora-core-web "$H")"
+echo "$W" | grep -A6 'path: /community$' | grep -q 'name: ethora-ethora-core-api' && echo "$W" | grep -A6 'path: /$' | grep -q 'name: ethora-ethora-core-frontend' \
+  && ok "web ingress: /community to the API (community pages), the rest to the web app" || fail "web ingress /community" "$(echo "$W" | grep -E 'path:|name:')"
+render -f "$CHART/ci/hosts-values.yaml" --set community.enabled=true > "$T/community.yaml" \
+  && doc ConfigMap ethora-ethora-core-settings "$T/community.yaml" | grep -qF 'COMMUNITY_ENABLED: "true"' && ok "community.enabled=true reaches the settings" || fail "community.enabled"
 doc Ingress ethora-ethora-core-xmpp "$H" | grep -q 'proxy-read-timeout: "3600"' && ok "xmpp ingress: WebSocket timeouts" || fail "xmpp websocket annotation"
 grep -qiE 'centrifug|connection/websocket' "$H" && fail "nothing of Centrifugo rendered" || ok "nothing of Centrifugo rendered"
 S="$(doc ConfigMap ethora-ethora-core-settings "$H")"
 for kv in 'ETHORA_MONGO_URI: "mongodb://ethora-ethora-core-mongo:27017/ethora_prod?directConnection=true"' 'ETHORA_REDIS_HOST: "ethora-ethora-core-redis"' \
           'ETHORA_POSTGRES_HOST: "ethora-ethora-core-postgres"' 'ETHORA_POSTGRES_DATABASE: "ejabberd"' 'ETHORA_MINIO_HOST: "ethora-ethora-core-minio"' 'ETHORA_API_URL: "http://ethora-ethora-core-api:8080"' \
           'ETHORA_XMPP_URL: "http://ethora-ethora-core-xmpp:5280"' 'API_DOMAIN: "api.chat.example.com"' \
-          'SECURE_FILES_DOMAIN: "secure-files.chat.example.com"'; do
+          'SECURE_FILES_DOMAIN: "secure-files.chat.example.com"' 'COMMUNITY_ENABLED: "false"' 'ETHORA_FRONTEND_URL: "http://ethora-ethora-core-frontend:8080"'; do
   echo "$S" | grep -qF "$kv" && ok "settings: ${kv%%:*}" || fail "settings: $kv"
 done
 SEC="$(doc Secret ethora-ethora-core-secrets "$H")"
@@ -84,7 +89,7 @@ echo "# one origin, external databases, existing secret"
 O="$T/one-origin.yaml"
 [ "$(grep -c '^kind: Ingress$' "$O")" = 1 ] && ok "one origin: one ingress" || fail "one-origin ingress count"
 OI="$(doc Ingress ethora-ethora-core-web "$O")"
-for p in /v1 /v2 /api-docs /ws /bosh /files /; do
+for p in /v1 /v2 /api-docs /ws /bosh /files /community /; do
   echo "$OI" | grep -q "path: $p\$" || fail "one origin: path $p"
 done; ok "one origin: every path routed"
 doc ConfigMap ethora-ethora-core-settings "$O" | grep -q 'PUBLIC_URL: "https://chat.example.com"' && ok "one origin: PUBLIC_URL set" || fail "one origin: PUBLIC_URL"

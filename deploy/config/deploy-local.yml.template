@@ -162,6 +162,13 @@ rate_limits:
 translate:
   languages: ""
 
+# Community (licensed module, off by default): public forum pages built from an
+# App's chats, with an AI assistant. See deploy.yml.template for the switches.
+# Custom `hosts` need public DNS and certificates: leave them empty here.
+community:
+  enabled: false
+  hosts: []
+
 # Frontend Service Flags (set to 'true' to disable for local/enterprise setups)
 frontend:
   disable_firebase: true   # Disable Firebase for local testing

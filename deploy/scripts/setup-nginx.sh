@@ -240,7 +240,8 @@ replace_template() {
     content=$(echo "$content" | sed "s|{{HOSTED_APPS_TLS_DOMAIN}}|${HOSTED_APPS_ROOT_DOMAIN:-}|g")
     content=$(echo "$content" | sed "s|{{UPTIME_DOMAIN}}|${UPTIME_DOMAIN:-}|g")
     content=$(echo "$content" | sed "s|{{UPTIME_PORT}}|${UPTIME_PORT:-8099}|g")
-    
+    content=$(echo "$content" | sed "s|{{COMMUNITY_HOST}}|${COMMUNITY_HOST:-}|g")
+
     echo "$content" > "$output_file"
     log "Generated Nginx config: $output_file"
 }
@@ -331,6 +332,33 @@ if [ "${HOSTED_APPS_ENABLED:-false}" == "true" ] && [ -n "${HOSTED_APPS_ROOT_DOM
 else
     remove_config_if_present "$NGINX_CONF_DIR/ethora-hosted-apps.conf"
 fi
+
+# Custom host names of communities (deploy.yml community.hosts, kept in
+# .deploy.env as COMMUNITY_HOSTS): one server block per host, everything on it
+# to the API's community pages. A host without a certificate (setup-ssl.sh got
+# none, e.g. its DNS does not point here yet) is left out with a warning, so
+# one new name never fails `nginx -t`; files of hosts no longer listed go.
+render_community_hosts() {
+    local live_dir="${LETSENCRYPT_LIVE_DIR:-/etc/letsencrypt/live}" host file keep=" "
+    for host in $(printf '%s' "${COMMUNITY_HOSTS:-}" | tr ',' ' '); do
+        [ "$host" == "null" ] && continue
+        if [ ! -f "$live_dir/$host/fullchain.pem" ] || [ ! -f "$live_dir/$host/privkey.pem" ]; then
+            log "[WARN] Community host $host has no certificate in $live_dir/$host: not served. Point its DNS at this server, then re-run setup-ssl.sh and setup-nginx.sh."
+            continue
+        fi
+        file="$NGINX_CONF_DIR/ethora-community-host-$host.conf"
+        COMMUNITY_HOST="$host" replace_template "$DEPLOY_DIR/nginx/community-host.conf.template" "$file"
+        keep="$keep$(basename "$file") "
+    done
+    for file in "$NGINX_CONF_DIR"/ethora-community-host-*.conf; do
+        [ -f "$file" ] || continue
+        case "$keep" in
+            *" $(basename "$file") "*) ;;
+            *) remove_config_if_present "$file" ;;
+        esac
+    done
+}
+render_community_hosts
 
 # Monitoring (optional; deploy/monitoring). services.monitoring.mode decides
 # what runs on this host:

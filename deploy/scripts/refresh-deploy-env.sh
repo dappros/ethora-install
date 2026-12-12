@@ -255,6 +255,14 @@ update_env_var "XMPP_JWT_WIDGET_TTL" "$xmpp_widget_jwt_ttl"
 # The API does not read this at request time: init-services.sh syncs it into
 # Mongo, which is where get-config reads it from.
 force_update_env_var "TRANSLATE_LANGUAGES" "$translate_languages"
+# Community module (deploy.yml `community:`): the API's default for the server
+# switch, and the custom host names setup-ssl.sh and setup-nginx.sh serve
+# (lower case, comma separated; anything that is not a plain host name is
+# skipped, validate.sh refuses it). force_ so an emptied list drops the hosts.
+update_env_var "COMMUNITY_ENABLED" "$(read_config '.community.enabled // "false"')"
+community_hosts="$(yq eval '.community.hosts[]' "$CONFIG_FILE" 2>/dev/null | tr 'A-Z' 'a-z' | tr -d ' \t\r' \
+  | grep -E '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$' | awk '!seen[$0]++' | paste -sd, -)"
+force_update_env_var "COMMUNITY_HOSTS" "$community_hosts"
 # Sign in with Apple (integrations.apple_signin): token verification for the
 # listed client ids and token revocation on account deletion.
 update_env_var "APPLE_TEAM_ID" "$apple_signin_team_id"

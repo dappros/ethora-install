@@ -194,6 +194,38 @@ if [ "$TRANSLATE_SERVICE_ENABLED" = "true" ] && [ -z "${TRANSLATE_LANGUAGES_LIST
     warn "services.translate is enabled but translate.languages is empty: the service translates into its default set (en,es,pt,fr,zh) while clients, told translateLanguages: [], hide the chat language picker. List the languages in translate.languages."
 fi
 
+# Community module (community:). `enabled` is the API's default for the server
+# switch; `hosts` are custom host names that nginx sends to the community pages
+# and certbot gets certificates for, so each must be a plain host name.
+COMMUNITY_ENABLED=$(yq eval '.community.enabled | select(. != null)' "$CONFIG_FILE" 2>/dev/null || echo "")
+if [ -n "$COMMUNITY_ENABLED" ] && [ "$COMMUNITY_ENABLED" != "true" ] && [ "$COMMUNITY_ENABLED" != "false" ]; then
+    error "community.enabled must be true or false (got: '$COMMUNITY_ENABLED')."
+fi
+COMMUNITY_HOSTS_TAG=$(yq eval '.community.hosts | tag' "$CONFIG_FILE" 2>/dev/null || echo "")
+case "$COMMUNITY_HOSTS_TAG" in
+    ""|"!!null"|"!!seq") ;;
+    *) error "community.hosts must be a list of host names, e.g. [forum.example.com] (got: '$(yq eval '.community.hosts' "$CONFIG_FILE" 2>/dev/null)')." ;;
+esac
+COMMUNITY_HOSTS_LIST=""
+if [ "$COMMUNITY_HOSTS_TAG" == "!!seq" ]; then
+    OWN_HOSTS=" $(yq eval '.domains[] | select(tag == "!!str")' "$CONFIG_FILE" 2>/dev/null | tr 'A-Z\n' 'a-z ') "
+    while IFS= read -r _host; do
+        _host="$(printf '%s' "$_host" | tr 'A-Z' 'a-z' | tr -d '[:space:]')"
+        [ -z "$_host" ] && continue
+        if ! [[ "$_host" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]]; then
+            error "community.hosts: '$_host' is not a plain host name (no scheme, port, path or wildcard), e.g. forum.example.com."
+        fi
+        case "$OWN_HOSTS" in
+            *" $_host "*) error "community.hosts: '$_host' is one of this install's own hosts (domains:); list only names of their own." ;;
+        esac
+        COMMUNITY_HOSTS_LIST="$COMMUNITY_HOSTS_LIST $_host"
+    done < <(yq eval '.community.hosts[]' "$CONFIG_FILE" 2>/dev/null)
+fi
+log "  Community: ${COMMUNITY_ENABLED:-false} (also needs the license feature), custom hosts:${COMMUNITY_HOSTS_LIST:- none}"
+if [ -n "$COMMUNITY_HOSTS_LIST" ] && [ "$API_DOMAIN" == "localhost" ]; then
+    warn "community.hosts is set on a localhost install: there is no nginx here, so the hosts are not served."
+fi
+
 # Check DNS resolution (skip for localhost)
 if [ "$API_DOMAIN" != "localhost" ]; then
     log "Checking DNS resolution..."
@@ -207,6 +239,11 @@ if [ "$API_DOMAIN" != "localhost" ]; then
             warn "Domain $WIDGET_DOMAIN does not resolve. Ensure DNS is configured before enabling widget hosting."
         fi
     fi
+    for domain in $COMMUNITY_HOSTS_LIST; do
+        if ! host "$domain" > /dev/null 2>&1; then
+            warn "Community host $domain does not resolve. Point it at this server: until then it gets no certificate and nginx leaves it out."
+        fi
+    done
     if [ "${HOSTED_APPS_ENABLED:-false}" == "true" ] && [ -n "${HOSTED_APPS_ROOT_DOMAIN:-}" ] && [ "${HOSTED_APPS_ROOT_DOMAIN:-}" != "null" ]; then
         if ! host "$HOSTED_APPS_ROOT_DOMAIN" > /dev/null 2>&1; then
             warn "Hosted apps root domain $HOSTED_APPS_ROOT_DOMAIN does not resolve. Ensure wildcard DNS is configured before enabling tenant web-app hosting."

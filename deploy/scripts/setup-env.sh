@@ -834,6 +834,8 @@ replace_template() {
     replace_literal "{{VIDEO_CALLS_ENABLED}}" "${VIDEO_CALLS_ENABLED:-false}"
     replace_literal "{{REACTION_PUSHES_ENABLED}}" "${REACTION_PUSHES_ENABLED:-true}"
     replace_literal "{{E2EE_ENABLED}}" "${E2EE_ENABLED:-false}"
+    replace_literal "{{COMMUNITY_ENABLED}}" "${COMMUNITY_ENABLED:-false}"
+    replace_literal "{{COMMUNITY_CLIENT_URL}}" "${COMMUNITY_CLIENT_URL:-}"
     replace_literal "{{RATE_LIMIT_DISABLED}}" "${RATE_LIMIT_DISABLED:-false}"
     replace_literal "{{RATE_LIMIT_AUTH_LOGIN_MAX}}" "${RATE_LIMIT_AUTH_LOGIN_MAX:-}"
     replace_literal "{{RATE_LIMIT_AUTH_SIGNUP_MAX}}" "${RATE_LIMIT_AUTH_SIGNUP_MAX:-}"
@@ -1135,6 +1137,13 @@ if command -v yq >/dev/null 2>&1 && [ -f "$CONFIG_FILE" ]; then
     # End-to-end encryption (OMEMO 2) in the chat client. Frontend-only
     # switch: the server holds no keys either way.
     export E2EE_ENABLED="$(yq eval '.features.e2ee // "false"' "$CONFIG_FILE" 2>/dev/null || echo "false")"
+    # Community module (community:): the API's default for the server switch,
+    # and the custom host names setup-ssl.sh / setup-nginx.sh serve (lower
+    # case, deduplicated, comma separated; anything else is skipped, and
+    # validate.sh refuses it).
+    export COMMUNITY_ENABLED="$(yq eval '.community.enabled // "false"' "$CONFIG_FILE" 2>/dev/null || echo "false")"
+    export COMMUNITY_HOSTS="$(yq eval '.community.hosts[]' "$CONFIG_FILE" 2>/dev/null | tr 'A-Z' 'a-z' | tr -d ' \t\r' \
+        | grep -E '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$' | awk '!seen[$0]++' | paste -sd, -)"
     # Load-testing kill switch for auth rate limiters. Default false (safe for
     # prod); set features.rate_limit_disabled: true only on a QA/load box.
     export RATE_LIMIT_DISABLED="$(yq eval '.features.rate_limit_disabled // "false"' "$CONFIG_FILE" 2>/dev/null || echo "false")"
@@ -1323,6 +1332,17 @@ persist_env_var "AI_FEATURE_ENABLED" "${AI_FEATURE_ENABLED:-false}"
 persist_env_var "VIDEO_CALLS_ENABLED" "${VIDEO_CALLS_ENABLED:-false}"
 persist_env_var "REACTION_PUSHES_ENABLED" "${REACTION_PUSHES_ENABLED:-true}"
 persist_env_var "E2EE_ENABLED" "${E2EE_ENABLED:-false}"
+# Where the API fetches the chat bundle the community pages load: the web
+# app's dist/community-client, which nginx serves on the web host. Empty on
+# localhost, where Vite serves the web app and that bundle is not built.
+if [ "${WEB_DOMAIN:-localhost}" == "localhost" ] || [ "${API_DOMAIN:-localhost}" == "localhost" ]; then
+    export COMMUNITY_CLIENT_URL=""
+else
+    export COMMUNITY_CLIENT_URL="https://${WEB_DOMAIN}/community-client"
+fi
+persist_env_var "COMMUNITY_ENABLED" "${COMMUNITY_ENABLED:-false}"
+persist_env_var "COMMUNITY_HOSTS" "${COMMUNITY_HOSTS:-}"
+persist_env_var "COMMUNITY_CLIENT_URL" "${COMMUNITY_CLIENT_URL:-}"
 persist_env_var "RATE_LIMIT_DISABLED" "${RATE_LIMIT_DISABLED:-false}"
 persist_env_var "RATE_LIMIT_AUTH_LOGIN_MAX" "${RATE_LIMIT_AUTH_LOGIN_MAX:-}"
 persist_env_var "RATE_LIMIT_AUTH_SIGNUP_MAX" "${RATE_LIMIT_AUTH_SIGNUP_MAX:-}"

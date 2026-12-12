@@ -80,7 +80,8 @@ spec:
 | `init-<revision>` | Job | `dappros/ethora-api` | first-boot steps, after every install and upgrade (idempotent) |
 
 Ingresses: `api.` (all paths; `/metrics` is sent to the web app, so the
-API's metrics stay internal), `app.`, `xmpp.` (`/ws` and `/bosh` only, never ejabberd's `/api` or
+API's metrics stay internal), `app.` (`/community` to the API: the community
+pages), `xmpp.` (`/ws` and `/bosh` only, never ejabberd's `/api` or
 `/admin`), `files.` (MinIO). The API and files ingresses take uploads of
 any size and the WebSocket ones keep connections for an hour (ingress-nginx
 annotations in `ingress.uploadAnnotations` / `websocketAnnotations`; set your
@@ -99,6 +100,7 @@ The commonly set ones; `values.yaml` documents every key.
 | `admin.password` | generated | initial password of that account |
 | `displayName` | `Ethora` | product name in the web app |
 | `license.key` | | empty: Ethora Core, unregistered |
+| `community.enabled` | `false` | community pages at app.<rootDomain>/community/ (licensed; the default of a server switch super admins can flip) |
 | `extraSettings` | `{}` | any variable of the installer's templates, e.g. `POSTMARK_ENABLED` |
 | `secrets.existingSecret` | | use your own Secret (keys as in `templates/secret.yaml`) |
 | `secrets.*` | generated | individual secrets |

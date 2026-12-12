@@ -103,6 +103,8 @@ services:
       APPLE_SIGNIN_CLIENT_IDS: ${APPLE_SIGNIN_CLIENT_IDS:-}
       MCP_ENABLE_DANGEROUS_TOOLS: ${MCP_ENABLE_DANGEROUS_TOOLS:-true}
       UPTIME_AUTH_USER: ${UPTIME_AUTH_USER:-admin}
+      COMMUNITY_ENABLED: ${COMMUNITY_ENABLED:-false}
+      COMMUNITY_HOSTS: ${COMMUNITY_HOSTS:-}
     volumes:
       - config:/out/config
       - postgres-initdb:/out/postgres-initdb

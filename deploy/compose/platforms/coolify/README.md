@@ -31,7 +31,7 @@ records (a wildcard `*.chat.example.com` covers them):
 | Host | Routed to |
 |---|---|
 | `api.chat.example.com` | `api:8080` |
-| `app.chat.example.com` | `frontend:8080` |
+| `app.chat.example.com` | `frontend:8080`; path `/community` to `api:8080` (the community pages) |
 | `xmpp.chat.example.com` | `xmpp:5280`, paths `/ws` and `/bosh` only |
 | `files.chat.example.com` | `minio:9000` |
 | `secure-files.chat.example.com` | `api:8080` (chat attachments, gated by chat membership; the API serves this host itself) |
@@ -51,7 +51,7 @@ In Coolify: project > environment > **+ New** > **Public Repository**.
    release line such as `2610`.)
 2. **Domains**, one per routed service (the port after the host tells
    Coolify's proxy which container port to use):
-   - `api`: `https://api.chat.example.com:8080,https://secure-files.chat.example.com:8080`
+   - `api`: `https://api.chat.example.com:8080,https://secure-files.chat.example.com:8080,https://app.chat.example.com:8080/community`
    - `frontend`: `https://app.chat.example.com:8080`
    - `xmpp`: `https://xmpp.chat.example.com:5280/ws,https://xmpp.chat.example.com:5280/bosh`
    - `minio`: `https://files.chat.example.com:9000`
@@ -103,7 +103,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
   \"git_repository\":\"https://github.com/dappros/ethora-install\", \"git_branch\":\"main\",
   \"build_pack\":\"dockercompose\", \"base_directory\":\"/deploy/compose\", \"docker_compose_location\":\"/docker-compose.yml\",
   \"docker_compose_domains\":[
-    {\"name\":\"api\",\"domain\":\"https://api.$R:8080\"},
+    {\"name\":\"api\",\"domain\":\"https://api.$R:8080,https://app.$R:8080/community\"},
     {\"name\":\"frontend\",\"domain\":\"https://app.$R:8080\"},
     {\"name\":\"xmpp\",\"domain\":\"https://xmpp.$R:5280/ws,https://xmpp.$R:5280/bosh\"},
     {\"name\":\"minio\",\"domain\":\"https://files.$R:9000\"}],
@@ -167,7 +167,7 @@ Until it is in Coolify's catalogue, use it as a custom service: **+ New** >
 **Docker Compose Empty**, paste the file, save, then before the first
 deploy:
 
-1. Domains: `api` -> `https://api.<root>,https://secure-files.<root>`,
+1. Domains: `api` -> `https://api.<root>,https://secure-files.<root>,https://app.<root>/community`,
    `frontend` -> `https://app.<root>`, `xmpp` -> `https://xmpp.<root>/ws`,
    `minio` -> `https://files.<root>` (the ports and paths are declared in
    the template, only the hosts are needed). The hosts must be
@@ -175,11 +175,11 @@ deploy:
    stack. Coolify's `SERVICE_FQDN_*` values are deliberately not used for
    them, because Coolify appends a route's path to them
    (`xmpp.example.com/ws` is not an XMPP host).
-2. On the `xmpp` service turn **Strip Prefix** off
+2. On the `xmpp` and `api` services turn **Strip Prefix** off
    (service > that application > Advanced). Coolify's default for a
    service application strips the route's path before the container sees
-   it, and ejabberd needs `/ws` on the request; with the default, XMPP
-   logins fail.
+   it, and ejabberd needs `/ws` on the request (the API `/community`);
+   with the default, XMPP logins fail.
 3. Environment variables: `ROOT_DOMAIN`, `ADMIN_EMAIL`. Everything else is
    generated; `SERVICE_PASSWORD_ADMIN` is the admin panel password.
 4. Deploy. The stack comes up in the bundle's order; `init` exits with 0
@@ -188,7 +188,7 @@ deploy:
 With the API: `POST /services` with `docker_compose_raw` (the file,
 base64), then `PATCH /services/<uuid>` with `urls` (as above,
 `force_domain_override: true`), `PATCH /services/<uuid>/applications/<app uuid>`
-with `{"is_stripprefix_enabled": false}` for `xmpp` (the application uuids come from `GET /services/<uuid>`),
+with `{"is_stripprefix_enabled": false}` for `xmpp` and `api` (the application uuids come from `GET /services/<uuid>`),
 `PATCH /services/<uuid>/envs/bulk` for the two inputs, and
 `POST /services/<uuid>/start`.
 

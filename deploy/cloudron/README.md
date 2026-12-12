@@ -74,6 +74,13 @@ start; afterwards change them in the admin panel. The public URL, the
 databases and the internal endpoints come from Cloudron and cannot be set
 there.
 
+The community pages (licensed, off by default) are at
+`https://<app domain>/community/`: `COMMUNITY_ENABLED=true` in `env.sh`
+sets the API's default for the server switch, and the API fetches their chat
+bundle from the app's own web server. `COMMUNITY_HOSTS` (custom host names)
+is not served here: Cloudron's proxy in front only knows the app's own
+domains.
+
 ## Build and install
 
 With the Cloudron CLI (`npm install -g cloudron`, version 9 or later) logged

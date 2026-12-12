@@ -6,7 +6,7 @@
 {{- /*
 One ingress per public host, routed like the compose bundle's Caddyfile:
   api.   -> api (/metrics goes to the web app, so the API's metrics stay internal)
-  app.   -> frontend
+  app.   -> frontend (/community: api, the community pages)
   xmpp.  -> xmpp, /ws and /bosh only (never ejabberd's /api or /admin)
   files. -> minio
   secure-files. -> api (chat attachments; the API serves the host itself,
@@ -18,6 +18,7 @@ With publicUrl, one ingress routes all of them by path.
     (dict "path" "/metrics" "type" "Exact" "svc" "frontend")
     (dict "path" "/" "type" "Prefix" "svc" "api")))
   (dict "role" "web" "extra" (dict) "paths" (list
+    (dict "path" "/community" "type" "Prefix" "svc" "api")
     (dict "path" "/" "type" "Prefix" "svc" "frontend")))
   (dict "role" "xmpp" "extra" $ing.websocketAnnotations "paths" (list
     (dict "path" "/ws" "type" "Prefix" "svc" "xmpp" "port" 5280)
@@ -38,6 +39,7 @@ With publicUrl, one ingress routes all of them by path.
     (dict "path" "/ws" "type" "Prefix" "svc" "xmpp" "port" 5280)
     (dict "path" "/bosh" "type" "Prefix" "svc" "xmpp" "port" 5280)
     (dict "path" "/files" "type" "Prefix" "svc" "minio" "port" 9000)
+    (dict "path" "/community" "type" "Prefix" "svc" "api")
     (dict "path" "/" "type" "Prefix" "svc" "frontend"))) -}}
 {{- end -}}
 {{- range $i, $r := $routes }}

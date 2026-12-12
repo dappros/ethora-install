@@ -42,6 +42,12 @@
 #   --widget HOST            ai module: widget host (default widget.<root>)
 #   --no-caddy               no bundled proxy; the platform routes the five hosts
 #   --caddy                  bundled proxy back on (the default on a fresh install)
+#   --community / --no-community   the community pages (app.<root>/community/; licensed,
+#                            needs the `community` feature): the API's default for the
+#                            server switch, which a super admin can also flip in the
+#                            admin panel (off by default)
+#   --community-hosts LIST   custom host names of communities, comma-separated (Caddy
+#                            gets their certificates), or `none`
 #   --updater / --no-updater "Update now" in the admin panel (profile `updater`, on by
 #                            default): a service that holds the Docker socket and runs ./update.sh
 #   --local-certs            Caddy issues self-signed certificates (LAN tests)
@@ -77,6 +83,7 @@ A_AI_API_KEY="${ETHORA_SETUP_AI_API_KEY:-}"; A_AI_API_URL="${ETHORA_SETUP_AI_API
 A_REG_USER="${ETHORA_SETUP_REGISTRY_USER:-}"; A_REG_TOKEN="${ETHORA_SETUP_REGISTRY_TOKEN:-}"
 REGISTRY_CHECK="${ETHORA_SETUP_REGISTRY_CHECK:-true}"
 A_CADDY=""; A_LOCAL_CERTS=false
+A_COMMUNITY="${ETHORA_SETUP_COMMUNITY:-}"; A_COMMUNITY_HOSTS="${ETHORA_SETUP_COMMUNITY_HOSTS:-}"
 A_UPDATER="${ETHORA_SETUP_UPDATER:-}"
 # The updater's default for installs that never chose (--no-updater turns it off).
 UPDATER_DEFAULT="${ETHORA_UPDATER_DEFAULT:-on}"
@@ -109,6 +116,9 @@ while [ $# -gt 0 ]; do
     --no-registry-check) REGISTRY_CHECK=false; shift ;;
     --no-caddy) A_CADDY="off"; shift ;;
     --caddy) A_CADDY="on"; shift ;;
+    --community) A_COMMUNITY="on"; shift ;;
+    --no-community) A_COMMUNITY="off"; shift ;;
+    --community-hosts) A_COMMUNITY_HOSTS="$2"; shift 2 ;;
     --updater) A_UPDATER="on"; shift ;;
     --no-updater) A_UPDATER="off"; shift ;;
     --local-certs) A_LOCAL_CERTS=true; shift ;;
@@ -371,6 +381,32 @@ if [ -n "$A_PUBLIC_URL" ]; then
     case " $MODULES " in *" $m "*) die "the $m module needs a host of its own (api./app./... under a root domain); it cannot run on a one-origin install" ;; esac
   done
 fi
+# Community pages: the answer, else the previous setting, else off. Custom
+# hosts are plain host names, none of the install's own; `none` clears them.
+case "$(printf '%s' "$A_COMMUNITY" | tr 'A-Z' 'a-z')" in
+  on|true|yes) COMMUNITY=true ;; off|false|no) COMMUNITY=false ;;
+  "") COMMUNITY="$(old COMMUNITY_ENABLED)"; [ "$COMMUNITY" = true ] || COMMUNITY=false ;;
+  *) die "--community takes no value; use --community or --no-community" ;;
+esac
+[ -n "$A_COMMUNITY_HOSTS" ] || A_COMMUNITY_HOSTS="$(old COMMUNITY_HOSTS)"
+COMMUNITY_HOSTS=""
+if [ "$(printf '%s' "$A_COMMUNITY_HOSTS" | tr 'A-Z' 'a-z')" != none ]; then
+  for h in $(printf '%s' "$A_COMMUNITY_HOSTS" | tr ',' ' '); do
+    h="$(norm_host "$h")"; [ -n "$h" ] || continue
+    valid_host "$h" && [ "$h" != localhost ] || die "--community-hosts: not a valid host name: $h"
+    case " ${V_API:-api.$A_DOMAIN} ${V_WEB:-app.$A_DOMAIN} ${V_XMPP:-xmpp.$A_DOMAIN} ${V_FILES:-files.$A_DOMAIN} ${V_WIDGET:-widget.$A_DOMAIN} " in
+      *" $h "*) die "--community-hosts: $h is one of the install's own hosts" ;;
+    esac
+    case ",$COMMUNITY_HOSTS," in *",$h,"*) continue ;; esac
+    COMMUNITY_HOSTS="$COMMUNITY_HOSTS${COMMUNITY_HOSTS:+,}$h"
+  done
+fi
+if [ "$COMMUNITY" = true ] && [ -z "$A_LICENSE_KEY" ] && [ -z "$A_LICENSE_SOURCE" ]; then
+  warn "WARNING: the community pages need a licence key with the community feature (--license-key); without one the API keeps them off"
+fi
+if [ -n "$COMMUNITY_HOSTS" ] && [[ "$A_PUBLIC_URL" == http://* ]]; then
+  warn "WARNING: --community-hosts are not served on a plain-HTTP one-origin install"
+fi
 CADDY_OPTS="$(old CADDY_GLOBAL_OPTIONS)"
 [ "$A_LOCAL_CERTS" = true ] && CADDY_OPTS="local_certs"
 
@@ -409,6 +445,7 @@ if [ -n "$MODULES" ]; then
 else
   echo "  Modules:         none (Ethora Core)"
 fi
+echo "  Community:       $([ "$COMMUNITY" = true ] && echo on || echo off)${COMMUNITY_HOSTS:+, custom hosts $COMMUNITY_HOSTS}"
 echo "  Updater:         $([ "$UPDATER" = on ] && echo "on (Update now in the admin panel; it holds the Docker socket)" || echo "off (update with ./update.sh)")"
 echo "  Proxy:           $([ -n "$PROFILES" ] && echo "bundled Caddy (ports ${PORT_FROM_URL:-$(old HTTP_PORT | grep . || echo 80)}/$(old HTTPS_PORT | grep . || echo 443))${CADDY_OPTS:+, $CADDY_OPTS}" || echo "none (route the five hosts yourself)")"
 echo "  Output:          $OUT_FILE"
@@ -438,6 +475,7 @@ set_new ETHORA_LICENSE_KEY "$A_LICENSE_KEY"; set_new ETHORA_LICENSE_CALL_HOME "$
 set_new ETHORA_LICENSE_SOURCE "$A_LICENSE_SOURCE"
 set_new COMPOSE_PROFILES "$PROFILES"; set_new CADDY_GLOBAL_OPTIONS "$CADDY_OPTS"
 set_new ETHORA_UPDATER "$UPDATER"
+set_new COMMUNITY_ENABLED "$COMMUNITY"; set_new COMMUNITY_HOSTS "$COMMUNITY_HOSTS"
 # Where the install lives on this host: the updater mounts it at the same path.
 set_new ETHORA_BUNDLE_DIR "$SCRIPT_DIR"
 set_new ETHORA_HOST_ROOT "$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || echo "$SCRIPT_DIR")"

@@ -514,6 +514,24 @@ rate_limits:
 translate:
   languages: ""
 
+# COMMUNITY (licensed module, off by default)
+# Public forum pages built from an App's chats, with an AI assistant. The API
+# serves them under /community/ on the web app's host (and on hosted app hosts).
+# Three switches must be on: `enabled` here (the API's default for the server
+# switch; a super admin can also flip it on the admin panel's Server settings
+# page), a license key with the `community` feature, and the App's own
+# Community settings in the admin panel.
+#
+# `hosts`: custom host names that show a community at their root, e.g.
+# forum.example.com instead of app.<root>/community/. An App's admin assigns
+# each name to their community in the admin panel; list the same names here so
+# that nginx sends them to the API and certbot gets a certificate for each.
+# Point each name's DNS at this server first; a name without a certificate is
+# left out of nginx with a warning. Plain host names, no scheme, port or path.
+community:
+  enabled: false
+  hosts: []            # e.g. [forum.example.com, community.example.org]
+
 # Frontend tracking / analytics (disabled by default for enterprise)
 frontend:
   disable_firebase: false

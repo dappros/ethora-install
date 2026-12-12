@@ -398,6 +398,28 @@ if [ "$SSL_METHOD" == "certbot" ]; then
         }
     done
 
+    # Custom host names of communities (community.hosts, COMMUNITY_HOSTS in
+    # .deploy.env): best effort. A name whose DNS does not point here yet gets
+    # no certificate and no placeholder; setup-nginx.sh leaves it out and the
+    # rest of the install goes on. The next run tries again.
+    for domain in $(printf '%s' "${COMMUNITY_HOSTS:-}" | tr ',' ' '); do
+        [ "$domain" == "null" ] && continue
+        if [ ! -f "/etc/letsencrypt/live/$domain/PLACEHOLDER-SELF-SIGNED.txt" ] && \
+           cert_matches_domain "$domain" "/etc/letsencrypt/live/$domain/fullchain.pem"; then
+            log "Certificate for community host $domain already exists, skipping..."
+            continue
+        fi
+        log "Obtaining certificate for community host $domain..."
+        certbot certonly \
+            --standalone \
+            --non-interactive \
+            --agree-tos \
+            --email "$SSL_EMAIL" \
+            --cert-name "$domain" \
+            -d "$domain" \
+            || warn "No certificate for community host $domain (DNS not pointing here, or port 80 blocked): nginx leaves it out until a later run of setup-ssl.sh gets one."
+    done
+
     if [ "${failed_count:-0}" -gt 0 ]; then
         echo "[ERROR] Failed to obtain ${failed_count} certificate(s) via certbot standalone." >&2
         echo "[ERROR] Most common causes: DNS not pointing to this server, or inbound port 80 blocked by firewall/security group." >&2
@@ -439,6 +461,18 @@ elif [ "$SSL_METHOD" == "provided" ]; then
     fi
     
     copy_main_provided_certs "$CERT_PATH" "$KEY_PATH"
+
+    # Community hosts (community.hosts): the provided certificate only where
+    # it covers the name. Otherwise the operator puts one in place, or
+    # setup-nginx.sh leaves the host out.
+    for domain in $(printf '%s' "${COMMUNITY_HOSTS:-}" | tr ',' ' '); do
+        [ "$domain" == "null" ] && continue
+        if cert_matches_domain "$domain" "$CERT_PATH"; then
+            copy_cert_for_domain "$CERT_PATH" "$KEY_PATH" "$domain"
+        elif [ ! -f "/etc/letsencrypt/live/$domain/fullchain.pem" ]; then
+            warn "The provided certificate does not cover community host $domain. Put one at /etc/letsencrypt/live/$domain/fullchain.pem and privkey.pem; until then nginx leaves the host out."
+        fi
+    done
 
     if [ "${HOSTED_APPS_ENABLED:-false}" == "true" ] && [ -n "${HOSTED_APPS_ROOT_DOMAIN:-}" ] && [ "${HOSTED_APPS_ROOT_DOMAIN:-}" != "null" ]; then
         if [ -n "${HOSTED_APPS_CERT_PATH:-}" ] || [ -n "${HOSTED_APPS_KEY_PATH:-}" ]; then

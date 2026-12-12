@@ -1096,6 +1096,37 @@ Rules:
   not here. Give the IAM user write-only access to this one bucket
   (`s3:PutObject` on the bucket ARN); the platform never reads the objects back.
 
+#### Community (licensed module)
+
+Public forum pages built from an App's chats, with an AI assistant. Off by
+default. The API serves them at `https://<web host>/community/` (and on hosted
+app hosts); nginx routes that path to the API on every install.
+
+```yaml
+community:
+  enabled: false        # the API's default for the server switch
+  hosts: []             # custom host names, e.g. [forum.example.com]
+```
+
+- **Three switches.** `enabled` here (rendered as `COMMUNITY_ENABLED`, the default of a
+  server setting a super admin can also flip on the admin panel's Server
+  settings page), a license key with the `community` feature, and the
+  App's own Community settings in the admin panel.
+- **Custom hosts** show a community at their root (`forum.example.com/`
+  instead of `app.<root>/community/`). Point each name's DNS at the server,
+  list it here and assign it to its community in the admin panel. On the
+  next `update.sh`, `setup-ssl.sh` requests a certificate for each name and
+  `setup-nginx.sh` writes `/etc/nginx/conf.d/ethora-community-host-<host>.conf`,
+  which sends every path to the API's community pages. A name without a
+  certificate is left out with a warning; the update goes on. With
+  `ssl.method: provided` the given certificate is used where it covers the
+  name; otherwise put one at `/etc/letsencrypt/live/<host>/`.
+  `validate.sh` refuses anything that is not a plain host name, or one of
+  the install's own hosts.
+- **Rendered into** `ethora-backend/services/api/.env`: `COMMUNITY_ENABLED`
+  and `COMMUNITY_CLIENT_URL` (`https://<web host>/community-client`, where the
+  API fetches the chat bundle the pages load; empty on localhost).
+
 #### Admin Configuration
 
 ```yaml

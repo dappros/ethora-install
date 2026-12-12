@@ -14,6 +14,29 @@ default is not what you want.
 
 ## 2610 (development line, September 2026)
 
+**Community: public forum pages built from chats, with an AI assistant;
+licensed, off by default.** The API serves the pages under `/community/` on
+the web app's host (and on hosted app hosts); every deploy form now routes
+that path to the API (nginx, the bundle's Caddy, the Helm ingress, the
+Coolify and Dokploy domains). Three switches must be on: `community.enabled`
+in `deploy.yml` (`COMMUNITY_ENABLED` in the bundle's `.env`, `--community` in
+`configure.sh`, `community.enabled` in Helm), which is only the API's default
+for a server setting a super admin can also flip on the admin panel's Server
+settings page; a licence key with the `community` feature; and the App's own
+Community settings. `community.hosts` (`COMMUNITY_HOSTS`,
+`--community-hosts`) lists custom host names that show a community at their
+root, e.g. `forum.example.com`: point their DNS at the server and assign each
+name to its community in the admin panel. A host install requests a
+certificate for each and writes an nginx server block per name; a name
+without a certificate is left out with a warning and does not fail the
+update. The bundle's Caddy gets the certificates itself (not on a plain-HTTP
+one-origin install). Helm and Cloudron do not route custom hosts.
+`backend.env` gains `COMMUNITY_ENABLED` and `COMMUNITY_CLIENT_URL` (where the
+API fetches the pages' chat bundle: the web host's `/community-client` on a
+host install, the frontend service in the bundle); `.deploy.env` gains
+`COMMUNITY_ENABLED`, `COMMUNITY_HOSTS` and `COMMUNITY_CLIENT_URL`. Nothing to
+do when the module is not wanted.
+
 **ejabberd's database moves from MySQL to PostgreSQL.** The chat server's data
 (accounts, rosters, rooms, message archive) now lives in a PostgreSQL 16 server:
 the `postgres` service, the pgvector image the AI module already runs, so a

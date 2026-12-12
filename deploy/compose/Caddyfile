@@ -51,10 +51,36 @@
 	reverse_proxy {$UPSTREAM_API}
 }
 
+# The community's public pages (backend modules/community), found by the host
+# name. They say themselves whether search engines may list them; the rest of
+# the web app is never listed.
+(community) {
+	@app not path /community /community/*
+	header @app X-Robots-Tag "noindex, nofollow"
+	redir /community /community/ 301
+	handle /community/* {
+		reverse_proxy {$UPSTREAM_API}
+	}
+}
+
+# A custom host name of a community (COMMUNITY_HOSTS; community-host.conf.template
+# on a host install): the whole host is the community. Every path goes to the
+# API's pages under /community, X-Community-Base tells them they live at the
+# root here, and a client's own X-Community-App is dropped (the API finds the
+# community by the host name).
+(community_host) {
+	import security_headers
+	rewrite * /community{path}
+	reverse_proxy {$UPSTREAM_API} {
+		header_up X-Community-Base /
+		header_up -X-Community-App
+	}
+}
+
 # Web chat and admin panel (web.conf.template)
 (web) {
 	import security_headers
-	header X-Robots-Tag "noindex, nofollow"
+	import community
 	handle {
 		reverse_proxy {$UPSTREAM_FRONTEND}
 	}
@@ -135,7 +161,7 @@
 # /widget/ (ETHORA_WIDGET_ROUTE is empty without the module).
 (single_origin) {
 	import security_headers
-	header X-Robots-Tag "noindex, nofollow"
+	import community
 	@metrics path /metrics
 	respond @metrics 404
 	@api path /v1 /v1/* /v2 /v2/* /api-docs /api-docs/* /oauth /oauth/* /.well-known/*

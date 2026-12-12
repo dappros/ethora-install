@@ -77,6 +77,8 @@
 #                                                http://mcp:3030, http://uptime:8099,
 #                                                http://livekit:7880
 #   ETHORA_UPTIME_POSTGRES_HOST, ETHORA_UPTIME_POSTGRES_PORT   uptime-db, 5432
+#   COMMUNITY_CLIENT_URL                         the web app's chat bundle for the community
+#                                                pages, ETHORA_FRONTEND_URL/community-client
 # and, for a host that is not compose (the Cloudron package):
 #   ETHORA_SITE_ADDRESS    the one-origin site's Caddy address, e.g. :3000
 #                          behind a proxy that terminates TLS itself
@@ -355,6 +357,11 @@ def IMMUTABLE_LOGS_ENABLED false
 def ETHORA_LICENSE_CALL_HOME true
 def VIDEO_CALLS_ENABLED "$CALLS_MODULE"
 def E2EE_ENABLED false
+# Community pages (a licensed feature of the API): the default of the server
+# switch, and where the API fetches the chat bundle the pages load (the web
+# app's build, served by the frontend service).
+def COMMUNITY_ENABLED false
+def COMMUNITY_CLIENT_URL "$ETHORA_FRONTEND_URL/community-client"
 def DISABLE_FIREBASE false
 def DISABLE_GA true
 def DISABLE_CLARITY true
@@ -878,6 +885,24 @@ else
   # Plain HTTP (a LAN appliance): any host name on the container's port 80,
   # which the platform or HTTP_PORT maps to the port in PUBLIC_URL.
   ETHORA_SITES="$(printf ':80 {\n\timport single_origin\n}')"
+fi
+# Custom host names of communities (COMMUNITY_HOSTS, comma separated): the
+# whole host goes to the API's community pages (snippet community_host).
+# Caddy gets their certificates, so only where it terminates TLS itself.
+community_sites=""; seen_hosts=" $API_DOMAIN $WEB_DOMAIN $XMPP_DOMAIN $FILES_DOMAIN ${SECURE_FILES_DOMAIN:-} ${WIDGET_DOMAIN:-} "
+for h in $(printf '%s' "${COMMUNITY_HOSTS:-}" | tr 'A-Z,' 'a-z '); do
+  printf '%s' "$h" | grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$' \
+    || die "COMMUNITY_HOSTS: '$h' is not a plain host name (no scheme, port, path or wildcard)"
+  case "$seen_hosts" in *" $h "*) die "COMMUNITY_HOSTS: '$h' is listed twice or is one of the install's own hosts" ;; esac
+  seen_hosts="$seen_hosts$h "
+  community_sites="$community_sites$(printf '\n%s {\n\timport community_host\n}' "$h")"
+done
+if [ -n "$community_sites" ]; then
+  if [ -n "${ETHORA_SITE_ADDRESS:-}" ] || { [ -n "$PUBLIC_URL" ] && [ "$scheme" != https ]; }; then
+    log "COMMUNITY_HOSTS ignored: this proxy does not terminate TLS (one origin over plain HTTP, or a platform proxy in front)"
+  else
+    ETHORA_SITES="$ETHORA_SITES$community_sites"
+  fi
 fi
 export ETHORA_SITES
 export ETHORA_EXTRA_SITES="${ETHORA_EXTRA_SITES:-}"

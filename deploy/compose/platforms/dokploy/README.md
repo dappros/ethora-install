@@ -37,7 +37,7 @@ records (a wildcard `*.chat.example.com` covers them):
 | Host | Routed to |
 |---|---|
 | `api.chat.example.com` | `api:8080` |
-| `app.chat.example.com` | `frontend:8080` |
+| `app.chat.example.com` | `frontend:8080`; path `/community` to `api:8080` (the community pages) |
 | `xmpp.chat.example.com` | `xmpp:5280`, paths `/ws` and `/bosh` only |
 | `files.chat.example.com` | `minio:9000` |
 | `secure-files.chat.example.com` | `api:8080` (chat attachments, gated by chat membership; the API serves this host itself) |
@@ -91,13 +91,14 @@ In Dokploy: project > **Create Service** > **Compose**.
    |---|---|---|---|
    | `api` | `api.chat.example.com` | 8080 | `/` |
    | `frontend` | `app.chat.example.com` | 8080 | `/` |
+   | `api` | `app.chat.example.com` | 8080 | `/community` |
    | `xmpp` | `xmpp.chat.example.com` | 5280 | `/ws` |
    | `xmpp` | `xmpp.chat.example.com` | 5280 | `/bosh` |
    | `minio` | `files.chat.example.com` | 9000 | `/` |
    | `api` | `secure-files.chat.example.com` | 8080 | `/` |
 
-   Leave "Strip Path" off (the default), so `/ws` and `/bosh` reach the
-   container. On `xmpp.` only `/ws` and `/bosh` are routed, which keeps
+   Leave "Strip Path" off (the default), so `/ws`, `/bosh` and `/community`
+   reach the container. On `xmpp.` only `/ws` and `/bosh` are routed, which keeps
    ejabberd's `/api` and `/admin` internal.
 4. **Deploy**. Dokploy clones the repository to
    `/etc/dokploy/compose/<app name>/code`, adds the Traefik labels and the
@@ -140,7 +141,7 @@ api POST compose.update -d '{"composeId":"<composeId>","sourceType":"git","custo
 python3 -c 'import json,sys; print(json.dumps({"composeId": sys.argv[1], "env": open(sys.argv[2]).read(), "createEnvFile": True}))' <composeId> /tmp/ethora.env \
   | api POST compose.saveEnvironment -d @-
 # domains
-for d in "api 8080 api.$R /" "frontend 8080 app.$R /" \
+for d in "api 8080 api.$R /" "frontend 8080 app.$R /" "api 8080 app.$R /community" \
          "xmpp 5280 xmpp.$R /ws" "xmpp 5280 xmpp.$R /bosh" "minio 9000 files.$R /"; do set -- $d
   api POST domain.create -d "{\"composeId\":\"<composeId>\",\"domainType\":\"compose\",\"serviceName\":\"$1\",\"port\":$2,\"host\":\"$3\",\"path\":\"$4\",\"https\":true,\"certificateType\":\"letsencrypt\",\"stripPath\":false}"
 done
@@ -190,7 +191,7 @@ The files in this directory are a Dokploy blueprint:
 - `template.toml`: the variables (`root_domain` from Dokploy's `${domain}`
   helper, every secret from `${password:N}`), the environment (every key of
   the bundle's `.env.example` except the per-host overrides and the proxy
-  settings), the six domains of the table above, and the 7 scripts and 3
+  settings), the seven domains of the table above, and the 7 scripts and 3
   templates as `[[config.mounts]]` file mounts (56 KB of the file's 61 KB).
 - `meta.json` and `ethora.svg`: the catalogue entry.
 
@@ -227,9 +228,9 @@ Before the first deploy of the created service:
    login; the template puts `admin@<root domain>` there). `ADMIN_PASSWORD`
    is generated and shown in the same tab. To use your own domain instead
    of the generated `<name>-<hash>-<ip>.sslip.io` root, change `ROOT_DOMAIN`
-   here and the six domain hosts together.
+   here and the seven domain hosts together.
 2. **Domains**: Dokploy creates a template's domains without TLS. Edit each
-   of the six, turn HTTPS on and choose Let's Encrypt (`domain.update` with
+   of the seven, turn HTTPS on and choose Let's Encrypt (`domain.update` with
    `"https": true, "certificateType": "letsencrypt"` in the API). The web
    app only works over https: its API, XMPP and file URLs are `https://`
    and `wss://`.

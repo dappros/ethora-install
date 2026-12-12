@@ -34,6 +34,7 @@ run --domain chat.example.com --admin-email ops@example.com --secure-files Attac
 [ "$(y .features.ai_service "$T/a.yml")" = "true" ] && ok "ai on by default" || fail "ai default"
 [ "$(y .features.blockchain "$T/a.yml")" = "false" ] && ok "blockchain off by default" || fail "bc default"
 [ "$(y .license.key "$T/a.yml")" = "" ] && [ "$(y .license.call_home "$T/a.yml")" = "true" ] && ok "license empty, call-home on" || fail "license defaults"
+[ "$(y .community.enabled "$T/a.yml")" = "false" ] && [ "$(y '.community.hosts | tag' "$T/a.yml")" = '!!seq' ] && ok "community off, no custom hosts" || fail "community defaults"
 [ "$(y .paths.source "$T/a.yml")" = "$(cd "$HERE/../../.." && pwd)" ] && ok "paths.source = repo root" || fail "paths.source" "$(y .paths.source "$T/a.yml")"
 [ "$(y .paths.base "$T/a.yml")" != "$(y .paths.source "$T/a.yml")" ] && ok "paths.base differs from source" || fail "paths.base"
 c="$(grep -c '^\s*#' "$T/a.yml")"; [ "$c" -gt 200 ] && ok "template comments preserved ($c)" || fail "comments preserved" "$c"

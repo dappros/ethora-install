@@ -86,13 +86,13 @@ doms = {(x["serviceName"], x["port"], x["host"], x.get("path", "/")) for x in c[
 assert doms == {("api", 8080, "api.${root_domain}", "/"), ("frontend", 8080, "app.${root_domain}", "/"),
                 ("xmpp", 5280, "xmpp.${root_domain}", "/ws"),
                 ("xmpp", 5280, "xmpp.${root_domain}", "/bosh"), ("minio", 9000, "files.${root_domain}", "/"),
-                ("api", 8080, "secure-files.${root_domain}", "/")}, doms
+                ("api", 8080, "secure-files.${root_domain}", "/"), ("api", 8080, "app.${root_domain}", "/community")}, doms
 assert d["variables"]["root_domain"] == "${domain}"
 for m in c["mounts"]:
     assert m["content"] == open(bundle + m["filePath"]).read(), m["filePath"]
 env = dict(l.split("=", 1) for l in c["env"])
 example = [l.split("=", 1)[0] for l in open(bundle + "/.env.example") if re.match(r"^[A-Z0-9_]+=", l)]
-skipped = {"API_DOMAIN", "WEB_DOMAIN", "XMPP_DOMAIN", "FILES_DOMAIN", "SECURE_FILES_DOMAIN", "WIDGET_DOMAIN", "PLAYGROUND_DOMAIN", "MCP_DOMAIN", "UPTIME_DOMAIN", "TURN_DOMAIN", "LIVEKIT_DOMAIN", "ACME_EMAIL", "CADDY_GLOBAL_OPTIONS", "HTTP_PORT", "HTTPS_PORT",
+skipped = {"API_DOMAIN", "WEB_DOMAIN", "XMPP_DOMAIN", "FILES_DOMAIN", "SECURE_FILES_DOMAIN", "WIDGET_DOMAIN", "PLAYGROUND_DOMAIN", "MCP_DOMAIN", "UPTIME_DOMAIN", "TURN_DOMAIN", "LIVEKIT_DOMAIN", "COMMUNITY_HOSTS", "ACME_EMAIL", "CADDY_GLOBAL_OPTIONS", "HTTP_PORT", "HTTPS_PORT",
            "PUBLIC_URL", "ETHORA_COMPOSE_INIT_IMAGE",  # hosts routed by Traefik; the dev form renders with the xmpp image
            "ETHORA_TAG", "ETHORA_UPDATER_IMAGE", "ETHORA_UPDATER", "UPDATER_SECRET", "ETHORA_HOST_ROOT", "ETHORA_BUNDLE_DIR", "ETHORA_DOCKER_CONFIG",  # the updater needs a bundle checkout
            "ETHORA_LICENSE_SOURCE"}  # AWS Marketplace activation runs in configure.sh, on EC2
@@ -152,6 +152,22 @@ cfg --domain chat.example.com --admin-email nope --yes && fail "invalid email re
 cfg --domain chat.example.com --admin-email a@b.co --admin-password "it's" --yes && fail "single quote refused" || ok "single quote refused"
 cfg --domain chat.example.com --admin-email a@b.co --license-key bogus --yes && fail "bad licence key refused" || ok "bad licence key refused"
 cfg --domain chat.example.com --admin-email a@b.co --dry-run --yes; [ ! -f "$E" ] && ok "--dry-run writes nothing" || fail "--dry-run wrote"
+echo "# configure.sh: community"
+cfg --domain chat.example.com --admin-email ops@example.com --yes
+[ "$(envval COMMUNITY_ENABLED "$E")" = "false" ] && [ -z "$(envval COMMUNITY_HOSTS "$E")" ] && ok "community off, no hosts by default" || fail "community default" "$(grep '^COMMUNITY' "$E")"
+cfg --community --community-hosts 'Forum.Example.com,https://forum.example.com/,community.example.org' --yes
+[ "$(envval COMMUNITY_ENABLED "$E")" = "true" ] && [ "$(envval COMMUNITY_HOSTS "$E")" = "forum.example.com,community.example.org" ] \
+  && ok "--community and --community-hosts (normalised, deduplicated)" || fail "--community" "$(grep '^COMMUNITY' "$E")"
+grep -q 'community pages need a licence key' "$T/err" && grep -q 'Community:       on, custom hosts forum.example.com,community.example.org' "$T/out" \
+  && ok "report and the licence warning" || fail "community report" "$(grep -i community "$T/out" "$T/err")"
+cfg --display-name Acme --yes
+[ "$(envval COMMUNITY_ENABLED "$E")" = "true" ] && [ "$(envval COMMUNITY_HOSTS "$E")" = "forum.example.com,community.example.org" ] && ok "re-run keeps them" || fail "community kept" "$(grep '^COMMUNITY' "$E")"
+cfg --no-community --community-hosts none --yes
+[ "$(envval COMMUNITY_ENABLED "$E")" = "false" ] && [ -z "$(envval COMMUNITY_HOSTS "$E")" ] && ok "--no-community, --community-hosts none clears" || fail "community off" "$(grep '^COMMUNITY' "$E")"
+cfg --community-hosts 'not a host' --yes && fail "invalid community host refused" || ok "invalid community host refused"
+cfg --community-hosts app.chat.example.com --yes && fail "own host as community host refused" || ok "own host as community host refused"
+rm -f "$E"
+
 echo "# configure.sh: modules"
 cfg --domain chat.example.com --admin-email ops@example.com --modules ai --ai-api-key sk-test --yes
 [ "$(envval COMPOSE_PROFILES "$E")" = "caddy,ai,updater" ] && ok "--modules ai adds the profile" || fail "--modules ai" "$(envval COMPOSE_PROFILES "$E")"
@@ -368,6 +384,25 @@ else
   grep -q '^chat.example.com {$' "$R7/config/caddy/Caddyfile" && grep -qxF 'XMPP_SERVICE=wss://chat.example.com/ws' "$R7/config/api/backend.env" \
     && grep -q '^  - chat.example.com$' "$R7/config/xmpp/ejabberd.yml" && ok "one origin over HTTPS: site block for the host, wss" || fail "one-origin Caddyfile (https)"
   rcfg "$T/r8" PUBLIC_URL=https://chat.example.com/app ADMIN_EMAIL=ops@example.com >/dev/null 2>&1 && fail "PUBLIC_URL with a path refused" || ok "PUBLIC_URL with a path refused"
+
+  # Community pages: the API's switch and bundle URL, /community/ on the web
+  # host, and custom hosts as Caddy sites (only where Caddy terminates TLS).
+  grep -qxF 'COMMUNITY_ENABLED=false' "$be" && grep -qxF 'COMMUNITY_CLIENT_URL=http://frontend:8080/community-client' "$be" \
+    && ok "community: off by default, bundle from the frontend service" || fail "community defaults" "$(grep '^COMMUNITY' "$be")"
+  grep -q 'import community$' "$R/config/caddy/Caddyfile" && grep -q 'handle /community/\* {' "$R/config/caddy/Caddyfile" && ! grep -q 'import community_host' "$R/config/caddy/Caddyfile" \
+    && ok "community: /community/ on the web host, no custom host site" || fail "community route" "$(grep -n community "$R/config/caddy/Caddyfile")"
+  RCO="$T/rco"; mkdir -p "$RCO"
+  rcfg "$RCO" "${renv[@]}" COMMUNITY_ENABLED=true COMMUNITY_HOSTS='Forum.Example.com, community.example.org' >"$T/outco" 2>&1 \
+    && grep -qxF 'COMMUNITY_ENABLED=true' "$RCO/config/api/backend.env" \
+    && [ "$(grep -A1 -E '^(forum\.example\.com|community\.example\.org) \{$' "$RCO/config/caddy/Caddyfile" | grep -c 'import community_host')" = 2 ] \
+    && ok "COMMUNITY_HOSTS: a Caddy site per host" || fail "community hosts" "$(cat "$T/outco"; grep -n -A1 'example\.\(com\|org\) {' "$RCO/config/caddy/Caddyfile")"
+  rcfg "$T/rco2" "${renv[@]}" COMMUNITY_HOSTS='forum.example.com,forum.example.com' >"$T/outco2" 2>&1 && fail "COMMUNITY_HOSTS: a host twice refused" \
+    || { grep -q 'listed twice' "$T/outco2" && ok "COMMUNITY_HOSTS: a host twice refused"; }
+  rcfg "$T/rco3" "${renv[@]}" COMMUNITY_HOSTS='https://forum.example.com' >"$T/outco3" 2>&1 && fail "COMMUNITY_HOSTS: a URL refused" \
+    || { grep -q 'not a plain host name' "$T/outco3" && ok "COMMUNITY_HOSTS: a URL refused"; }
+  rcfg "$T/rco4" PUBLIC_URL=http://192.168.1.20:8456 ADMIN_EMAIL=ops@example.com COMMUNITY_HOSTS=forum.example.com >"$T/outco4" 2>&1 \
+    && ! grep -q 'forum.example.com' "$T/rco4/config/caddy/Caddyfile" && grep -q 'COMMUNITY_HOSTS ignored' "$T/outco4" \
+    && ok "COMMUNITY_HOSTS ignored on a plain-HTTP origin" || fail "community hosts on plain HTTP" "$(cat "$T/outco4")"
 
   # Internal endpoints (Helm chart, external databases).
   R9="$T/r9"; mkdir -p "$R9"
@@ -665,7 +700,7 @@ if have_docker; then
   (cd "$S" && rm .env && ROOT_DOMAIN=chat.example.com ADMIN_EMAIL=ops@example.com docker compose config 2>/dev/null) | grep -q 'ADMIN_EMAIL: ops@example.com' \
     && ok "single file takes the settings from the environment too (no .env)" || fail "single file without .env"
   if docker image inspect caddy:2.10-alpine >/dev/null 2>&1 || docker pull -q caddy:2.10-alpine >/dev/null 2>&1; then
-    for r in r r6 r7 r9 r10 ra ra2 ra3 rm rm3 rc rc2; do
+    for r in r r6 r7 r9 r10 ra ra2 ra3 rm rm3 rc rc2 rco; do
       [ -f "$T/$r/config/caddy/Caddyfile" ] || { skip "Caddyfile $r (not rendered)"; continue; }
       # UPTIME_AUTH_HASH is what the caddy service computes at start.
       docker run --rm -e UPTIME_AUTH_HASH='$2a$14$R7YCCVuwXR.7QaaaaaaaaOaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' -v "$T/$r/config/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10-alpine \
