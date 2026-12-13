@@ -12,6 +12,181 @@ supported, read every section in between. New `deploy.yml` keys always
 have a default, so an unedited file keeps working; the notes say when the
 default is not what you want.
 
+## 2612 (December 2026)
+
+**Default chat model is now `auto`, and Claude is supported.** New key
+`ai.anthropic_api_key` (`ANTHROPIC_API_KEY`; `setup.sh --anthropic-key`,
+`configure.sh --anthropic-key`). `ai.chat_model` (`AI_CHAT_MODEL`) defaults to
+`auto`, which resolves to:
+- Claude Sonnet 5.5 when an Anthropic key is set;
+- otherwise `gpt-6-luna` when `ai.ai_api_key` is set;
+- otherwise Claude Sonnet 5.5 on Bedrock when only Bedrock is configured.
+
+An install that names a model keeps it, except a retired one: gpt-4.1 and
+gpt-4o retire at OpenAI on 2027-01-14, and the AI service now reads them as
+`auto`. Agents and Apps without a model of their own follow the default, so
+adding an Anthropic key moves them to Claude.
+
+Knowledge search still needs `ai.ai_api_key`: Anthropic has no embeddings API.
+The chat model can change freely; the indexes depend only on
+`ai.embedding_model`.
+
+**Server settings AI values now apply.** Until this line the ai-service
+reloaded its `.env` after applying the admin panel's AI settings, so a value
+saved there for the AI provider URL, key, chat model or embedding model was
+ignored whenever the deploy also wrote that key (it always does). After the
+upgrade the saved value wins, as the page says: check Server settings > AI for
+values saved earlier that never took effect.
+
+**More AI providers, all optional, all set on Server settings > AI (or as
+env of the ai-service):**
+- Anthropic: `ANTHROPIC_API_KEY`. App owners can then choose Claude models.
+- Amazon Bedrock: `BEDROCK_REGION`, plus a Bedrock API key or an access key
+  pair. Without either, the default AWS chain is used (the instance role on
+  EC2, the natural choice for an AWS Marketplace install). Claude models for
+  chat, `AI_EMBEDDING_MODEL=bedrock:amazon.titan-embed-text-v2:0` for
+  embeddings. Changing the embedding model means re-indexing every agent's
+  knowledge.
+- A second OpenAI-compatible endpoint: `AI_EXTRA_API_URL`, `AI_EXTRA_API_KEY`,
+  `AI_EXTRA_LABEL`, `AI_EXTRA_MODELS` (a self-hosted LLM, another vendor).
+- Message translation with a model: `AI_TRANSLATE_MODEL` and
+  `AI_TRANSLATE_LANGUAGES`. Point mod_translate's `translate_url` at
+  `http://<ai-service host>:<port>/translate?secret=<AI_SERVICE_SECRET>&`
+  instead of a separate translation server.
+
+App owners choose their App's default chat model in App settings > AI models,
+and each agent's model in its settings. They may also connect their own
+OpenAI-compatible endpoint: it must be https on a public address unless
+`AI_CUSTOM_ENDPOINT_ALLOW_PRIVATE` is on, and the key is stored encrypted under
+`SECRET_KEY` (or `APP_AI_KEY_ENCRYPTION_KEY` when set). Premium models and own
+endpoints need a paid plan only where billing is on or on the hosted service;
+`AI_PLAN_GATING` (`auto`, `on`, `off`) overrides that.
+
+**AI spend limits and alerts.** Usage rows now carry a dollar cost priced from
+a built-in table (`AI_MODEL_PRICES` overrides it). Two new daily caps, on
+by default:
+- `AI_APP_DAILY_COST_CAP_USD`: per App, $2 unless set. The base App is exempt;
+  an App's owner may lower it, a super admin may set any value per App.
+- `AI_SERVER_DAILY_COST_CAP_USD`: the whole server, $20 unless set. At this cap
+  every agent pauses until 00:00 UTC.
+
+`0` turns a cap off. An install whose Apps legitimately spend more than this
+should raise the values before upgrading (Server settings > AI).
+
+Alerts for the server cap (50, 80 and 100%) and for an App spending ten times
+its usual day go to `AI_ALERT_EMAILS` (the super admins when empty) and to
+`AI_ALERT_SLACK_WEBHOOK_URL`. The caps are a backstop to the provider's own
+limits, not a replacement for them.
+
+**Knowledge search v2: automatic re-embedding after the upgrade.** The
+knowledge base moves from 256- to 1536-dimension vectors, and each chunk now
+carries its page title, section path and a one-line summary. Nothing to run:
+- On first start the AI service adds three columns and three indexes to the
+  `documents` table (the host installer and the compose bundle apply the same
+  schema). Index builds run concurrently, so writes continue.
+- A background worker then re-embeds every stored chunk with the current
+  embedding model, 64 chunks every 2 seconds by default
+  (`AI_REINDEX_BATCH`, `AI_REINDEX_INTERVAL_MS`; `AI_REINDEX_ENABLED=off`
+  stops it). Search keeps working throughout: chunks not yet re-embedded are
+  found through the old vectors. On text-embedding-3-small it costs about $0.02
+  per million tokens, roughly $0.50 per 100,000 chunks, charged to each App
+  as `embed_reindex`.
+- Page summaries and section paths are written when a page is next indexed
+  (a scheduled Web Index refresh, a manual reindex, a new upload); until then
+  older chunks are searched without them.
+- Changing `ai.embedding_model` later re-embeds the same way.
+
+Search also rewrites short follow-up questions and reranks candidates with a
+small model (Claude Haiku 5.5 with an Anthropic key, else gpt-6-luna;
+`AI_RAG_HELPER_MODEL` overrides). These calls are charged to the App and add
+about one second to an agent's reply when its knowledge base is searched;
+`AI_RAG_RERANK=off`, `AI_RAG_QUERY_REWRITE=off` and `AI_RAG_CHUNK_CONTEXT=off`
+turn the pieces off.
+
+**Knowledge store size and memory.** The 1536-dimension vectors are stored
+as 16-bit floats (pgvector `halfvec`): on a 130,000-chunk store about 0.7 GB
+of table and 0.35 GB of index. The AI Postgres now runs with `shared_buffers`
+a quarter of the host's RAM (256 MB-4 GB) and `effective_cache_size` half,
+set by `install.sh` / `update.sh` (override with
+`services.ai_service.postgres_shared_buffers` /
+`postgres_effective_cache_size`), `maintenance_work_mem` 256 MB and a 512 MB
+`/dev/shm`. The compose bundle uses fixed defaults for a 4 GB host
+(`AI_PG_SHARED_BUFFERS`, `AI_PG_EFFECTIVE_CACHE_SIZE` in `.env`). The update
+recreates the AI Postgres container once for these settings. The old
+256-dimension vectors are kept so a rollback still works; once the release has
+settled, `node dist/tools/dropLegacyVectors.js --apply` in the ai-service
+directory drops them (about 0.1 GB of index per 130,000 chunks), then restart
+the ai-service.
+
+**Crawler CPU.** The crawler container is capped at one CPU core
+(`CRAWLER_CPUS`, default 1.0): its headless browser is the heaviest part of a
+crawl and could take every core of a small host. Raise it on a larger host.
+The container now runs with `init: true`, which reaps the browser processes
+each crawl used to leave behind as defunct entries.
+
+**Crawling without a browser where possible.** The crawler fetches a site's
+first page both as plain HTML and in the headless browser. When the plain HTML
+carries the same text and links, the site is crawled over plain HTTP and only
+pages that come back thin are re-rendered in the browser; sites that draw
+their pages in JavaScript keep using the browser. The choice is remembered per
+site for a week, so scheduled refreshes skip the check. Measured on a 2-vCPU
+host, a 100-page crawl of a server-rendered site took 3 minutes instead of 10,
+at 22% average CPU instead of 90% (load 0.95 instead of 3.0).
+`CRAWL_FETCH_MODE=browser` in the crawler env restores the old behaviour;
+`CRAWL_HTTP_MIN_WORDS`, `CRAWL_HTTP_MATCH` and `CRAWL_MODE_CACHE_HOURS` tune
+the decision (see `deploy/templates/crawler.env.template`).
+
+**Sitemap refreshes and robots.txt.** Scheduled Web Index refreshes within
+`SITE_FULL_CRAWL_DAYS` (Server settings, default 7; 0 = off) of a site's last
+full crawl read the site's sitemap and fetch only pages changed since then.
+Sites without a usable sitemap (none, or one listing under half the pages the
+last full crawl found), "Refresh now" and the first refresh after the window
+still crawl in full, which is what removes deleted pages. Measured on QA: a
+scheduled refresh of a 776-page sitemap fetched 13 pages in 31 s instead of a
+100-page crawl in about 3 minutes. The crawler now also respects robots.txt
+(`CRAWL_RESPECT_ROBOTS=true` in the crawler env; set `false` only to crawl
+your own site that blocks crawlers); a start address robots.txt disallows ends
+the crawl with an explanatory error.
+
+**Agent quality: unanswered questions and answer checks.** Two new tabs in
+Agent settings, for the agent's owner. *Unanswered* lists questions visitors
+asked that the agent's knowledge did not answer, grouped by meaning, with
+email addresses and phone or card numbers removed (kept 90 days); on the Free
+plan, where plans are enforced, it shows the three most asked with an upgrade
+prompt for the rest. *Answer
+checks* holds test questions with the expected answer; each run asks the agent
+every question and a grader model marks each reply pass, partial or fail. Runs
+are on demand (5 a day per agent) and nightly after `AI_ANSWER_CHECK_HOUR`
+(UTC, default 3) for Apps on a paid plan where plans are enforced, and for
+every App on a server that does not enforce plans. Runs count toward the App's
+AI cap. Knowledge search also writes extra search queries when the question
+alone does not find the answer (`AI_RAG_MULTI_QUERY=auto`). The ai-service
+creates the new tables (`knowledge_gaps`, `answer_checks`,
+`answer_check_runs`) at start; `deploy/sql/ai-postgres-schema.sql` carries
+them too. Settings: `deploy/templates/ai-service.env.template`.
+
+**Paid plans first (where plans are enforced).** On a server that sells plans
+(or the hosted service), Apps on a paid plan get a larger daily indexing
+allowance (`AI_PAID_DAILY_INDEXING_TOKEN_CAP`, 20M tokens; the default for
+others stays `AI_APP_DAILY_INDEXING_TOKEN_CAP`, 1M), a higher page ceiling
+per crawl (500 instead of 100, `CRAWL_PRIORITY_MAX_PAGES`), and first place
+in the crawler queue, the refresh scheduler, the embedding retry and the AI
+service's indexing slots (`AI_INDEX_CONCURRENCY`, 2 at a time).
+`SITE_REFRESH_FREE_HOURS` (Server settings, e.g. `1-6` UTC) limits other Apps'
+scheduled refreshes to those hours. Installs that do not enforce plans treat
+every App the same, as before.
+
+**Translation with the platform's models.** The AI service now serves the
+translation API that ejabberd's `mod_translate` calls. To translate with
+your configured models instead of a separate translation server, set
+`services.ejabberd.translate_url` in `deploy.yml` to
+`http://<AI service host>:<port>/translate?secret=<AI_SERVICE_SECRET>&`, and
+list the target languages in `AI_TRANSLATE_LANGUAGES` (Server settings > AI).
+`AI_TRANSLATE_MODEL` defaults to `auto`, the same small model as above. Each
+App can turn translation off or choose its own model in App settings > AI
+models, and the spend is charged to the App. `mod_translate` now sends the
+room with each request (`room=`); other translation services ignore it.
+
 ## 2610 (development line, September 2026)
 
 **Community: public forum pages built from chats, with an AI assistant;

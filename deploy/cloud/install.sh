@@ -48,7 +48,7 @@ die() { echo "[cloud-install] ERROR: $*" >&2; exit 1; }
 A_DOMAIN="${ETHORA_SETUP_DOMAIN:-}"; A_EMAIL="${ETHORA_SETUP_ADMIN_EMAIL:-}"
 A_PASSWORD="${ETHORA_SETUP_ADMIN_PASSWORD:-}"; A_NAME="${ETHORA_SETUP_DISPLAY_NAME:-}"
 A_KEY="${ETHORA_SETUP_LICENSE_KEY:-}"; A_SECURE="${ETHORA_SETUP_SECURE_FILES:-}"
-A_MODULES="${ETHORA_SETUP_MODULES:-}"; A_AI_KEY="${ETHORA_SETUP_AI_API_KEY:-}"; EXTRA=()
+A_MODULES="${ETHORA_SETUP_MODULES:-}"; A_AI_KEY="${ETHORA_SETUP_AI_API_KEY:-}"; A_ANTHROPIC_KEY="${ETHORA_SETUP_ANTHROPIC_API_KEY:-}"; EXTRA=()
 # A_PAID: the Marketplace edition of the image (aws-marketplace | azure-marketplace), empty = Core.
 A_PAID="$(head -n 1 /etc/ethora/edition 2>/dev/null || true)"
 case "$A_PAID" in aws-marketplace|azure-marketplace) ;; *) A_PAID="" ;; esac
@@ -63,6 +63,7 @@ while [ $# -gt 0 ]; do
     --secure-files) A_SECURE="$2"; shift 2 ;;
     --modules) A_MODULES="$2"; shift 2 ;;
     --ai-api-key) A_AI_KEY="$2"; shift 2 ;;
+    --anthropic-key) A_ANTHROPIC_KEY="$2"; shift 2 ;;
     --aws-marketplace) A_PAID=aws-marketplace; shift ;;
     --azure-marketplace) A_PAID=azure-marketplace; shift ;;
     --) shift; EXTRA=("$@"); break ;;
@@ -87,6 +88,7 @@ if [ -n "$A_PAID" ]; then args+=("--$A_PAID"); elif [ -n "$A_KEY" ]; then args+=
 [ -n "$A_SECURE" ] && args+=(--secure-files "$A_SECURE")
 [ -n "${A_MODULES:-}" ] && args+=(--modules "$A_MODULES")
 [ -n "${A_AI_KEY:-}" ] && args+=(--ai-api-key "$A_AI_KEY")
+[ -n "${A_ANTHROPIC_KEY:-}" ] && args+=(--anthropic-key "$A_ANTHROPIC_KEY")
 [ "$DRY_RUN" = true ] && args+=(--dry-run)
 args+=(${EXTRA[@]+"${EXTRA[@]}"})
 

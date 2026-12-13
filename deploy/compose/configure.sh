@@ -37,7 +37,8 @@
 #   --registry-user USER     log in with this Docker Hub account instead of the
 #   --registry-token TOKEN   licence's credential (a dappros org member's token)
 #   --no-registry-check      skip the registry login and the image access check
-#   --ai-api-key KEY         ai module: key of the OpenAI-compatible provider
+#   --ai-api-key KEY         ai module: key of the OpenAI-compatible provider (embeddings; chat without an Anthropic key)
+#   --anthropic-key KEY      ai module: Anthropic key; the default chat model (auto) is then Claude Sonnet 5.5
 #   --ai-api-url URL         ai module: provider base URL (default https://api.openai.com/v1)
 #   --widget HOST            ai module: widget host (default widget.<root>)
 #   --no-caddy               no bundled proxy; the platform routes the five hosts
@@ -79,7 +80,7 @@ A_LICENSE_KEY="${ETHORA_SETUP_LICENSE_KEY:-}"
 A_CALL_HOME="${ETHORA_SETUP_CALL_HOME:-}"
 A_LICENSE_SOURCE="${ETHORA_SETUP_LICENSE_SOURCE:-}"
 A_MODULES="${ETHORA_SETUP_MODULES:-}"
-A_AI_API_KEY="${ETHORA_SETUP_AI_API_KEY:-}"; A_AI_API_URL="${ETHORA_SETUP_AI_API_URL:-}"; A_WIDGET="${ETHORA_SETUP_WIDGET:-}"
+A_AI_API_KEY="${ETHORA_SETUP_AI_API_KEY:-}"; A_ANTHROPIC_KEY="${ETHORA_SETUP_ANTHROPIC_API_KEY:-}"; A_AI_API_URL="${ETHORA_SETUP_AI_API_URL:-}"; A_WIDGET="${ETHORA_SETUP_WIDGET:-}"
 A_REG_USER="${ETHORA_SETUP_REGISTRY_USER:-}"; A_REG_TOKEN="${ETHORA_SETUP_REGISTRY_TOKEN:-}"
 REGISTRY_CHECK="${ETHORA_SETUP_REGISTRY_CHECK:-true}"
 A_CADDY=""; A_LOCAL_CERTS=false
@@ -109,6 +110,7 @@ while [ $# -gt 0 ]; do
     --azure-marketplace) A_LICENSE_SOURCE="azure-marketplace"; shift ;;
     --modules) A_MODULES="$2"; shift 2 ;;
     --ai-api-key) A_AI_API_KEY="$2"; shift 2 ;;
+    --anthropic-key) A_ANTHROPIC_KEY="$2"; shift 2 ;;
     --ai-api-url) A_AI_API_URL="$2"; shift 2 ;;
     --widget) A_WIDGET="$2"; shift 2 ;;
     --registry-user) A_REG_USER="$2"; shift 2 ;;
@@ -370,11 +372,13 @@ case "$UPDATER" in on|off) ;; *) die "ETHORA_UPDATER must be on or off (got: $UP
 [ "$UPDATER" != on ] || PROFILES="$PROFILES${PROFILES:+,}updater"
 AI_ON=false; case " $MODULES " in *" ai "*) AI_ON=true ;; esac
 [ -z "$A_AI_API_KEY" ] && A_AI_API_KEY="$(old AI_API_KEY)"
+[ -z "$A_ANTHROPIC_KEY" ] && A_ANTHROPIC_KEY="$(old ANTHROPIC_API_KEY)"
 [ -z "$A_AI_API_URL" ] && A_AI_API_URL="$(old AI_API_URL)"
 A_AI_API_URL="${A_AI_API_URL:-https://api.openai.com/v1}"
 if [ "$AI_ON" = true ]; then
   [ -n "$A_LICENSE_KEY" ] || warn "WARNING: the ai module needs a licence key with the ai feature (--license-key); without one the API refuses agent requests"
-  [ -n "$A_AI_API_KEY" ] || warn "WARNING: no AI provider key (--ai-api-key); agents cannot answer until AI_API_KEY is set in .env"
+  [ -n "$A_AI_API_KEY" ] || [ -n "$A_ANTHROPIC_KEY" ] || warn "WARNING: no AI provider key (--ai-api-key / --anthropic-key); agents cannot answer until AI_API_KEY or ANTHROPIC_API_KEY is set in .env"
+  [ -n "$A_AI_API_KEY" ] || [ -z "$A_ANTHROPIC_KEY" ] || warn "WARNING: no --ai-api-key: agents answer with Claude, but knowledge search (embeddings) needs an OpenAI-compatible key in AI_API_KEY"
 fi
 if [ -n "$A_PUBLIC_URL" ]; then
   for m in playground mcp uptime calls; do
@@ -413,7 +417,7 @@ CADDY_OPTS="$(old CADDY_GLOBAL_OPTIONS)"
 # Every value goes into .env. Refuse the one character this file format
 # cannot carry literally in a single-quoted value.
 [ -z "$A_REG_TOKEN" ] || [ -n "$A_REG_USER" ] || die "--registry-token needs --registry-user"
-for v in "$A_ADMIN_PASSWORD" "$A_DISPLAY_NAME" "$A_AI_API_KEY"; do
+for v in "$A_ADMIN_PASSWORD" "$A_DISPLAY_NAME" "$A_AI_API_KEY" "$A_ANTHROPIC_KEY"; do
   case "$v" in *"'"*) die "values cannot contain a single quote (') - choose another admin password / display name" ;; esac
 done
 
@@ -468,7 +472,7 @@ set_new PUBLIC_URL "$A_PUBLIC_URL"
 set_new API_DOMAIN "$V_API"; set_new WEB_DOMAIN "$V_WEB"; set_new XMPP_DOMAIN "$V_XMPP"; set_new FILES_DOMAIN "$V_FILES"
 set_new SECURE_FILES_DOMAIN "$V_SECURE_FILES"
 set_new WIDGET_DOMAIN "$V_WIDGET"
-set_new AI_API_KEY "$A_AI_API_KEY"; set_new AI_API_URL "$A_AI_API_URL"
+set_new AI_API_KEY "$A_AI_API_KEY"; set_new AI_API_URL "$A_AI_API_URL"; set_new ANTHROPIC_API_KEY "$A_ANTHROPIC_KEY"
 set_new ADMIN_EMAIL "$A_ADMIN_EMAIL"; set_new ADMIN_PASSWORD "$A_ADMIN_PASSWORD"
 set_new BASE_APP_DISPLAY_NAME "$A_DISPLAY_NAME"
 set_new ETHORA_LICENSE_KEY "$A_LICENSE_KEY"; set_new ETHORA_LICENSE_CALL_HOME "$A_CALL_HOME"

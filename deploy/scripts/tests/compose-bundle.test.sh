@@ -98,7 +98,7 @@ skipped = {"API_DOMAIN", "WEB_DOMAIN", "XMPP_DOMAIN", "FILES_DOMAIN", "SECURE_FI
            "ETHORA_LICENSE_SOURCE"}  # AWS Marketplace activation runs in configure.sh, on EC2
 assert [k for k in example if k not in skipped] == list(env), list(env)
 assert env["COMPOSE_PROFILES"] == "" and env["ROOT_DOMAIN"] == "${root_domain}"
-secrets = [k for k in env if k.endswith(("_SECRET", "_PASSWORD", "_KEY")) and k not in ("ETHORA_LICENSE_KEY", "AI_API_KEY", "PLAYGROUND_APP_SECRET", "APPLE_SIGNIN_PRIVATE_KEY", "MYSQL_ROOT_PASSWORD")] + ["MINIO_ROOT_USER"]
+secrets = [k for k in env if k.endswith(("_SECRET", "_PASSWORD", "_KEY")) and k not in ("ETHORA_LICENSE_KEY", "AI_API_KEY", "ANTHROPIC_API_KEY", "PLAYGROUND_APP_SECRET", "APPLE_SIGNIN_PRIVATE_KEY", "MYSQL_ROOT_PASSWORD")] + ["MINIO_ROOT_USER"]
 assert env["MYSQL_ROOT_PASSWORD"] == "", env["MYSQL_ROOT_PASSWORD"]  # releases before PostgreSQL only; never generated
 for k in secrets:
     v = re.fullmatch(r"(ethora)?\$\{([a-z0-9_]+)\}", env[k]); assert v and "${password:" in d["variables"][v.group(2)], (k, env[k])
@@ -446,7 +446,7 @@ else
   done
   for kv in PORT=8013 AI_SERVICE_SECRET=aisec 'XMPP_SERVICE=ws://xmpp:5280/ws' XMPP_HOST=xmpp.chat.example.com 'MONGO_URL=mongodb://mongo:27017/aiservice?directConnection=true' \
             'BACKEND_MONGO_URL=mongodb://mongo:27017/ethora_prod?directConnection=true' 'PLATFORM_API_URL=http://api:8080' 'AI_API_URL=https://api.openai.com/v1' AI_API_KEY=sk-test \
-            AI_CHAT_MODEL=gpt-5.6-luna AI_EMBEDDING_MODEL=text-embedding-3-small 'PG_URL=postgresql://ai_embeddings:pgpw@ai-postgres:5432/ai_service_embeddings_db'; do
+            AI_CHAT_MODEL=auto AI_EMBEDDING_MODEL=text-embedding-3-small 'PG_URL=postgresql://ai_embeddings:pgpw@ai-postgres:5432/ai_service_embeddings_db'; do
     grep -qxF "$kv" "$aie" && ok "ai, ai-service.env: $kv" || fail "ai, ai-service.env: $kv" "$(grep "^${kv%%=*}=" "$aie")"
   done
   ! grep -nE '\{\{|_PLACEHOLDER' "$aie" "$RA/config/ai/docs-parse.env" "$RA/config/widget/widget.env" >/dev/null && ok "ai env files have no unrendered placeholders" \

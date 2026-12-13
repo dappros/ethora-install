@@ -107,7 +107,8 @@ services:
       AI_POSTGRES_PASSWORD: ${AI_POSTGRES_PASSWORD:-}
       AI_API_URL: ${AI_API_URL:-https://api.openai.com/v1}
       AI_API_KEY: ${AI_API_KEY:-}
-      AI_CHAT_MODEL: ${AI_CHAT_MODEL:-gpt-5.6-luna}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AI_CHAT_MODEL: ${AI_CHAT_MODEL:-auto}
       AI_EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-text-embedding-3-small}
       AI_PG_URL: ${AI_PG_URL:-}
       WIDGET_DOMAIN: ${WIDGET_DOMAIN:-}
@@ -418,6 +419,19 @@ services:
     # Embeddings store of ai-service (pgvector). Not started when AI_PG_URL
     # names an external Postgres: scale it to 0 then, or leave it idle.
     image: ${AI_POSTGRES_IMAGE:-docker.io/pgvector/pgvector:pg16}
+    # Memory for the knowledge store (pgvector): shared_buffers a quarter of the
+    # host's RAM and effective_cache_size half, defaults for a 4 GB host
+    # (override in .env); maintenance_work_mem and a
+    # /dev/shm above Docker's 64 MB for parallel HNSW index builds.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${AI_PG_SHARED_BUFFERS:-256MB}
+      - -c
+      - effective_cache_size=${AI_PG_EFFECTIVE_CACHE_SIZE:-1GB}
+      - -c
+      - maintenance_work_mem=${AI_PG_MAINTENANCE_WORK_MEM:-256MB}
+    shm_size: ${AI_PG_SHM_SIZE:-512m}
     profiles: ["ai"]
     environment:
       POSTGRES_USER: ai_embeddings

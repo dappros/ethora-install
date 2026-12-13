@@ -216,6 +216,10 @@ services:
     postgres_database: ai_service_embeddings_db
     postgres_user: ai_embeddings
     postgres_password: # Auto-generated if not provided
+    # Knowledge store memory. Empty = from the host's RAM: shared_buffers a
+    # quarter (256MB-4GB), effective_cache_size half.
+    postgres_shared_buffers: ""
+    postgres_effective_cache_size: ""
     pg_url: ""                # Optional override for an externally managed AI Postgres/pgvector instance
   docs_parse_service:
     enabled: true
@@ -654,7 +658,8 @@ feedback:
 ai:
   ai_api_url: "https://api.openai.com/v1"  # OpenAI-compatible base URL for your AI model/provider
   ai_api_key: ""                           # API key for your AI model/provider; leave empty for unauthenticated/self-hosted setups
-  chat_model: "gpt-5.6-luna"               # Chat/completions model name (per-agent override: Agent.llmModel)
+  anthropic_api_key: ""                    # Anthropic API key (Claude models). With it, the default chat model (auto) is Claude Sonnet 5.5; embeddings still use ai_api_key
+  chat_model: "auto"                       # auto = Claude Sonnet 5.5 with anthropic_api_key, else gpt-6-luna; or any model id. Apps and agents can choose another
   embedding_model: "text-embedding-3-small" # Embeddings model name
 
 # Web3 / blockchain providers (optional; only needed when features.blockchain=true)

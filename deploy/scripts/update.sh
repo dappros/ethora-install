@@ -47,6 +47,23 @@ ONLY=""
 ORIGINAL_ARGS=("$@")
 NO_REEXEC="false"
 
+
+# Memory settings of the AI Postgres (knowledge store), from the host's RAM
+# unless deploy.yml sets them: shared_buffers a quarter (256MB-4GB),
+# effective_cache_size half. Read by docker-compose.ai.yml.
+ai_postgres_memory() {
+  local cfg="$1" mem_mb sb ecs
+  mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 4096)
+  sb=$(( mem_mb / 4 )); [ "$sb" -lt 256 ] && sb=256; [ "$sb" -gt 4096 ] && sb=4096
+  ecs=$(( mem_mb / 2 )); [ "$ecs" -lt 512 ] && ecs=512
+  # An empty value in deploy.yml means "from RAM" (yq's // only replaces null).
+  AI_PG_SHARED_BUFFERS=$(yq eval '.services.ai_service.postgres_shared_buffers // ""' "$cfg")
+  AI_PG_EFFECTIVE_CACHE_SIZE=$(yq eval '.services.ai_service.postgres_effective_cache_size // ""' "$cfg")
+  [ -n "$AI_PG_SHARED_BUFFERS" ] && [ "$AI_PG_SHARED_BUFFERS" != "null" ] || AI_PG_SHARED_BUFFERS="${sb}MB"
+  [ -n "$AI_PG_EFFECTIVE_CACHE_SIZE" ] && [ "$AI_PG_EFFECTIVE_CACHE_SIZE" != "null" ] || AI_PG_EFFECTIVE_CACHE_SIZE="${ecs}MB"
+  export AI_PG_SHARED_BUFFERS AI_PG_EFFECTIVE_CACHE_SIZE
+}
+
 usage() {
   cat <<EOF
 Usage: $0 [--ref <ref>] [--rollback <sha>] [--only web] [--no-qa] [--skip-migrations] [--no-reexec]
@@ -891,10 +908,12 @@ reload_config_from_deploy_yml() {
   # AI providers
   export AI_API_URL=$(yq eval '.ai.ai_api_url // "https://api.openai.com/v1"' "$cfg")
   export AI_API_KEY=$(yq eval '.ai.ai_api_key // ""' "$cfg")
-  export AI_CHAT_MODEL=$(yq eval '.ai.chat_model // "gpt-5.6-luna"' "$cfg")
-  # Same match as services/api/src/modules/agents/retiredLlmModels.js.
+  export AI_CHAT_MODEL=$(yq eval '.ai.chat_model // "auto"' "$cfg")
+  export ANTHROPIC_API_KEY=$(yq eval '.ai.anthropic_api_key // ""' "$cfg")
+  # Same match as services/api/src/modules/agents/retiredLlmModels.js. The
+  # ai-service reads a retired model as `auto`; say so here too.
   if printf '%s' "$AI_CHAT_MODEL" | grep -qiE '^(openai/)?gpt-(4o|4\.1)(-mini)?(-[0-9]{4}-[0-9]{2}-[0-9]{2})?$'; then
-    warn "ai.chat_model in deploy.yml is $AI_CHAT_MODEL, which OpenAI retires on 2027-01-14; agents stop answering then. Set it to a current model (default: gpt-5.6-luna) and run update.sh again."
+    warn "ai.chat_model in deploy.yml is $AI_CHAT_MODEL, which OpenAI retires on 2027-01-14; the AI service uses the default (auto) instead. Set ai.chat_model to auto or a current model to silence this."
   fi
   export AI_EMBEDDING_MODEL=$(yq eval '.ai.embedding_model // "text-embedding-3-small"' "$cfg")
   if [ -z "$AI_API_KEY" ] || [ "$AI_API_KEY" == "null" ]; then
@@ -904,6 +923,7 @@ reload_config_from_deploy_yml() {
   export AI_POSTGRES_DB=$(yq eval '.services.ai_service.postgres_database // "ai_service_embeddings_db"' "$cfg")
   export AI_POSTGRES_USER=$(yq eval '.services.ai_service.postgres_user // "ai_embeddings"' "$cfg")
   export AI_POSTGRES_PASSWORD=$(yq eval '.services.ai_service.postgres_password // ""' "$cfg")
+  ai_postgres_memory "$cfg"
   export AI_PG_URL=$(yq eval '.services.ai_service.pg_url // ""' "$cfg")
   [ -z "$AI_PG_URL" ] || [ "$AI_PG_URL" == "null" ] && export AI_PG_URL=""
 

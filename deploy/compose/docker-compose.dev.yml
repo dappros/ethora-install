@@ -41,6 +41,8 @@ services:
     image: ethora-crawler:local
     build:
       context: ../../ethora-backend/services/ai/crawler
+    # Reaps the browser processes each crawl leaves behind (uvicorn is PID 1).
+    init: true
     depends_on:
       api:
         condition: service_healthy

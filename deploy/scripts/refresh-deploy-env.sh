@@ -515,7 +515,8 @@ update_env_var "AI_PG_URL" "$ai_pg_url_override"
 # AI provider settings
 ai_api_url="$(read_config '.ai.ai_api_url // "https://api.openai.com/v1"')"
 ai_api_key="$(read_config '.ai.ai_api_key // ""')"
-ai_chat_model="$(read_config '.ai.chat_model // "gpt-5.6-luna"')"
+ai_chat_model="$(read_config '.ai.chat_model // "auto"')"
+anthropic_api_key="$(read_config '.ai.anthropic_api_key // ""')"
 ai_embedding_model="$(read_config '.ai.embedding_model // "text-embedding-3-small"')"
 if [ -z "$ai_api_key" ]; then
   ai_api_key="$(read_config '.ai.openai_api_key // ""')"
@@ -523,6 +524,7 @@ fi
 update_env_var "AI_API_URL" "$ai_api_url"
 update_env_var "AI_API_KEY" "$ai_api_key"
 update_env_var "AI_CHAT_MODEL" "$ai_chat_model"
+update_env_var "ANTHROPIC_API_KEY" "$anthropic_api_key"
 update_env_var "AI_EMBEDDING_MODEL" "$ai_embedding_model"
 
 # Firebase web config for base app social login

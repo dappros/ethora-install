@@ -782,8 +782,9 @@ replace_template() {
     # AI providers
     replace_literal "{{AI_API_URL}}" "${AI_API_URL:-https://api.openai.com/v1}"
     replace_literal "{{AI_API_KEY}}" "${AI_API_KEY:-}"
+    replace_literal "{{ANTHROPIC_API_KEY}}" "${ANTHROPIC_API_KEY:-}"
     replace_literal "{{PLATFORM_API_URL}}" "http://localhost:${BACKEND_PORT}"
-    replace_literal "{{AI_CHAT_MODEL}}" "${AI_CHAT_MODEL:-gpt-5.6-luna}"
+    replace_literal "{{AI_CHAT_MODEL}}" "${AI_CHAT_MODEL:-auto}"
     replace_literal "{{AI_EMBEDDING_MODEL}}" "${AI_EMBEDDING_MODEL:-text-embedding-3-small}"
     replace_literal "{{AI_PG_URL}}" "${AI_PG_URL:-}"
 

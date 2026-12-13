@@ -34,6 +34,7 @@
 #   --cert PATH --key PATH   when --ssl provided
 #   --ai on|off              AI service + docs parsing (default on)
 #   --ai-key KEY --ai-url URL --ai-model NAME
+#   --anthropic-key KEY      Claude models; the default chat model (auto) is then Claude Sonnet 5.5
 #   --blockchain on|off      default off
 #   --uptime on|off          default on
 #   --hosted-apps ROOT       enable hosted tenant apps under ROOT (advanced)
@@ -84,6 +85,7 @@ A_SSL="${ETHORA_SETUP_SSL:-}"
 A_CERT="${ETHORA_SETUP_CERT:-}"; A_KEY="${ETHORA_SETUP_KEY:-}"
 A_AI="${ETHORA_SETUP_AI:-}"
 A_AI_KEY="${ETHORA_SETUP_AI_KEY:-}"; A_AI_URL="${ETHORA_SETUP_AI_URL:-}"; A_AI_MODEL="${ETHORA_SETUP_AI_MODEL:-}"
+A_ANTHROPIC_KEY="${ETHORA_SETUP_ANTHROPIC_KEY:-}"
 A_BLOCKCHAIN="${ETHORA_SETUP_BLOCKCHAIN:-}"
 A_UPTIME="${ETHORA_SETUP_UPTIME:-}"
 A_HOSTED_APPS="${ETHORA_SETUP_HOSTED_APPS:-}"
@@ -126,6 +128,7 @@ while [ $# -gt 0 ]; do
     --ai-key) A_AI_KEY="$2"; shift 2 ;;
     --ai-url) A_AI_URL="$2"; shift 2 ;;
     --ai-model) A_AI_MODEL="$2"; shift 2 ;;
+    --anthropic-key) A_ANTHROPIC_KEY="$2"; shift 2 ;;
     --blockchain) A_BLOCKCHAIN="$2"; shift 2 ;;
     --uptime) A_UPTIME="$2"; shift 2 ;;
     --hosted-apps) A_HOSTED_APPS="$2"; shift 2 ;;
@@ -365,7 +368,9 @@ if [ "$A_AI" = true ]; then
   [ -z "$A_AI_KEY" ] && A_AI_KEY="$(from_val '.ai.ai_api_key')"
   [ -z "$A_AI_URL" ] && A_AI_URL="$(from_val '.ai.ai_api_url')"
   [ -z "$A_AI_MODEL" ] && A_AI_MODEL="$(from_val '.ai.chat_model')"
-  prompt A_AI_KEY "AI provider API key (OpenAI-compatible; leave empty for an unauthenticated/self-hosted endpoint)" ""
+  [ -z "$A_ANTHROPIC_KEY" ] && A_ANTHROPIC_KEY="$(from_val '.ai.anthropic_api_key')"
+  prompt A_AI_KEY "AI provider API key (OpenAI-compatible; used for knowledge search embeddings and, without an Anthropic key, for chat; leave empty for an unauthenticated/self-hosted endpoint)" ""
+  prompt A_ANTHROPIC_KEY "Anthropic API key (optional; with it agents answer with Claude Sonnet 5.5 by default)" ""
 fi
 if [ -z "$A_BLOCKCHAIN" ]; then
   _from_bc="$(from_val '.features.blockchain')"
@@ -439,7 +444,7 @@ show_summary() {
   echo "  Display name:    $A_DISPLAY_NAME"
   echo "  License:         $([ -n "$A_LICENSE_KEY_FILE" ] && echo "file $A_LICENSE_KEY_FILE" || ([ -n "$A_LICENSE_KEY" ] && echo "key ${A_LICENSE_KEY:0:24}..." || echo "none (Ethora Core; register from the admin panel)"))  call-home=$A_CALL_HOME${A_LICENSE_SERVER:+ server=$A_LICENSE_SERVER}"
   echo "  TLS:             $A_SSL${A_CERT:+ ($A_CERT)}"
-  echo "  AI:              $A_AI${A_AI_KEY:+ (key set)}${A_AI_URL:+ url=$A_AI_URL}${A_AI_MODEL:+ model=$A_AI_MODEL}"
+  echo "  AI:              $A_AI${A_AI_KEY:+ (key set)}${A_ANTHROPIC_KEY:+ (Anthropic key set)}${A_AI_URL:+ url=$A_AI_URL}${A_AI_MODEL:+ model=$A_AI_MODEL}"
   echo "  Blockchain:      $A_BLOCKCHAIN    Uptime: $A_UPTIME    Hosted apps: ${A_HOSTED_APPS:-off}"
   echo
   echo "  Installing accepts the Ethora Core Software License: docs/legal/ETHORA_CORE_LICENSE.md"
@@ -519,6 +524,7 @@ if [ "$A_AI" = true ]; then
   [ -n "$A_AI_KEY" ]   && set_str '.ai.ai_api_key' "$A_AI_KEY"
   [ -n "$A_AI_URL" ]   && set_str '.ai.ai_api_url' "$A_AI_URL"
   [ -n "$A_AI_MODEL" ] && set_str '.ai.chat_model' "$A_AI_MODEL"
+  [ -n "$A_ANTHROPIC_KEY" ] && set_str '.ai.anthropic_api_key' "$A_ANTHROPIC_KEY"
 fi
 set_bool '.features.blockchain' "$A_BLOCKCHAIN"
 set_bool '.services.uptime.enabled' "$A_UPTIME"

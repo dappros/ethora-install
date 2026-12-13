@@ -318,7 +318,8 @@ def CRAWLER_ENABLED false
 def AI_FEATURE_ENABLED "$AI_MODULE"
 def AI_API_URL https://api.openai.com/v1
 def AI_API_KEY ""
-def AI_CHAT_MODEL gpt-5.6-luna
+def ANTHROPIC_API_KEY ""
+def AI_CHAT_MODEL auto
 def AI_EMBEDDING_MODEL text-embedding-3-small
 def ERRORS_AI_DSN ""
 def ENABLE_SWAGGER true

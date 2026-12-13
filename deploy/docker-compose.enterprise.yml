@@ -109,6 +109,15 @@ services:
     container_name: crawler-service
     profiles:
       - ai
+    # The crawler's headless browser is the heaviest thing a crawl does: on a
+    # 2-CPU QA host it averaged 90% of a core and reached both (load 5.6) while
+    # indexing itself stayed under 5%. Capped at one core by default so chat
+    # and the API keep a core during a crawl; raise on a larger host.
+    cpus: ${CRAWLER_CPUS:-1.0}
+    # Reap the browser processes each crawl leaves behind: uvicorn is PID 1
+    # and does not, so defunct chrome-headless entries piled up (20 in 90
+    # minutes on QA).
+    init: true
     ports:
       - "127.0.0.1:${CRAWLER_PORT:-8000}:8000"
     environment:

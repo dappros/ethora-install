@@ -254,7 +254,8 @@ feedback:
 ai:
   ai_api_url: "https://api.openai.com/v1"
   ai_api_key: ""
-  chat_model: "gpt-5.6-luna"
+  anthropic_api_key: ""                    # Anthropic API key (Claude models). With it, the default chat model (auto) is Claude Sonnet 5.5; embeddings still use ai_api_key
+  chat_model: "auto"
   embedding_model: "text-embedding-3-small"
 
 # Web3 / blockchain providers (optional)

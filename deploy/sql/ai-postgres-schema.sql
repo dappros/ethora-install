@@ -41,6 +41,12 @@ CREATE TABLE IF NOT EXISTS documents (
 -- so a partial migration history doesn't break the deploy. Order doesn't
 -- matter; group by feature for clarity.
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS "agentId" text;
+-- 2612 knowledge search: 1536-dimension vectors (halfvec, 16-bit floats), the model that made them, and
+-- each chunk's context line. The ai-service adds them too at start and
+-- re-embeds older rows in the background (src/pgMigrate.ts, src/reindex.ts).
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS embedding_1536 halfvec(1536);
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS embedding_model text;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS context text;
 
 -- Indexes. HNSW for vector similarity (the hot path in retrieval) + a btree
 -- on agentId for the per-Agent partition lookup.
@@ -49,3 +55,59 @@ CREATE INDEX IF NOT EXISTS embedding_index
 
 CREATE INDEX IF NOT EXISTS documents_agent_id_idx
     ON documents ("agentId");
+
+CREATE INDEX IF NOT EXISTS documents_embedding_1536_idx
+    ON documents USING hnsw (embedding_1536 halfvec_cosine_ops);
+
+CREATE INDEX IF NOT EXISTS documents_embedding_model_idx
+    ON documents (embedding_model);
+
+-- Keyword search (ragSearch.ts) runs on exactly this expression.
+CREATE INDEX IF NOT EXISTS documents_fts_idx
+    ON documents USING gin (to_tsvector('simple', coalesce(context, '') || ' ' || content));
+
+-- 2612 agent quality (ai-service src/qualitySchema.ts, also created at start):
+-- questions the knowledge did not answer, grouped by meaning, and answer
+-- checks (owner-written test questions) with their graded runs.
+CREATE TABLE IF NOT EXISTS knowledge_gaps (
+    id serial PRIMARY KEY,
+    app_id text NOT NULL,
+    agent_id text,
+    question text NOT NULL,
+    examples jsonb NOT NULL DEFAULT '[]'::jsonb,
+    asked integer NOT NULL DEFAULT 1,
+    coverage text NOT NULL DEFAULT 'no',
+    status text NOT NULL DEFAULT 'open',
+    first_at timestamptz NOT NULL DEFAULT now(),
+    last_at timestamptz NOT NULL DEFAULT now(),
+    status_at timestamptz,
+    embedding halfvec(1536),
+    embedding_model text
+);
+CREATE INDEX IF NOT EXISTS knowledge_gaps_owner_idx ON knowledge_gaps (app_id, agent_id, last_at DESC);
+
+CREATE TABLE IF NOT EXISTS answer_checks (
+    agent_id text PRIMARY KEY,
+    app_id text NOT NULL,
+    questions jsonb NOT NULL DEFAULT '[]'::jsonb,
+    nightly boolean NOT NULL DEFAULT true,
+    run_requested_at timestamptz,
+    last_run_at timestamptz,
+    nightly_checked_at timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS answer_check_runs (
+    id serial PRIMARY KEY,
+    agent_id text NOT NULL,
+    app_id text NOT NULL,
+    trigger text NOT NULL,
+    started_at timestamptz NOT NULL DEFAULT now(),
+    finished_at timestamptz,
+    total integer NOT NULL DEFAULT 0,
+    passed integer NOT NULL DEFAULT 0,
+    partial integer NOT NULL DEFAULT 0,
+    results jsonb NOT NULL DEFAULT '[]'::jsonb,
+    model text
+);
+CREATE INDEX IF NOT EXISTS answer_check_runs_agent_idx ON answer_check_runs (agent_id, started_at DESC);
