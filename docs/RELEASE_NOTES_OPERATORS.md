@@ -176,6 +176,23 @@ as answer checks. Nothing changes for Apps without a community; the
 ai-service adds two columns to `knowledge_gaps` at start (also in
 `deploy/sql/ai-postgres-schema.sql`).
 
+**Community on an App's own website.** An App can put its community on a
+subdomain of its own or on a path of its site (`example.com/community`,
+behind the site's proxy with `X-Community-App` and `X-Community-Base`); the
+steps and proxy snippets are in
+[COMMUNITY_ON_YOUR_SITE.md](COMMUNITY_ON_YOUR_SITE.md), and the admin panel
+shows them filled in. With a public address set, the pages are listed by
+search engines only there: served at any other address (the web host's
+`/community/` among them) they say `noindex, follow`. A proxy in front of the
+API must keep `X-Forwarded-Host` for this; the nginx configs this repo
+writes pass it on. Caddy (the compose bundle) replaces it on requests from
+clients it does not trust: on a compose install, list the site proxy's
+addresses in Caddy's `trusted_proxies`, or use a subdomain of its own. New in the App's Community settings: links to the App's
+website, a Google tag and a Microsoft Clarity ID (the pages' CSP names their
+hosts only when set), and "Check my address", which fetches the public
+address from the API host (outbound HTTPS from the API, 8 second timeout, no
+private addresses). Nothing to configure on the server.
+
 **Paid plans first (where plans are enforced).** On a server that sells plans
 (or the hosted service), Apps on a paid plan get a larger daily indexing
 allowance (`AI_PAID_DAILY_INDEXING_TOKEN_CAP`, 20M tokens; the default for

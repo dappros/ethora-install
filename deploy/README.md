@@ -1126,6 +1126,10 @@ community:
 - **Rendered into** `ethora-backend/services/api/.env`: `COMMUNITY_ENABLED`
   and `COMMUNITY_CLIENT_URL` (`https://<web host>/community-client`, where the
   API fetches the chat bundle the pages load; empty on localhost).
+- **On an App's own website** (a subdomain of its own, or a path such as
+  `example.com/community` behind the site's proxy): the steps, the proxy
+  snippets (nginx, Caddy, Apache, Cloudflare Worker) and "Check my address"
+  are in [docs/COMMUNITY_ON_YOUR_SITE.md](../docs/COMMUNITY_ON_YOUR_SITE.md).
 
 #### Admin Configuration
 

@@ -2191,6 +2191,12 @@ SKIP_TABLES="sm route bosh proxy65 muc_online_room muc_online_users schema_versi
 # never had: 0 = plain (SCRAM or password) account, false = subscription not
 # pre-approved; the values ejabberd itself writes for every row.
 REQUIRED_DEFAULTS="users.type=0 rosterusers.approved=false"
+# A number in PostgreSQL that an older MySQL schema kept as text: digits are
+# copied as they are, anything else becomes the value here. Seen on a long-
+# running install: users.type was varchar(16) DEFAULT 'scram', holding 'scram'
+# on older rows and '1' on newer ones, every row a plain password (empty
+# serverkey); ejabberd on PostgreSQL stores such accounts as type 1.
+TEXT_NUMBER_FALLBACK="users.type=1"
 # Parents of foreign keys go first; the rest in name order.
 FIRST_TABLES="pubsub_node privacy_list"
 
@@ -2315,6 +2321,7 @@ column_expr() {
   esac
 }
 required_default() { local k="$1.$2" e; for e in $REQUIRED_DEFAULTS; do [ "${e%%=*}" = "$k" ] && { printf '%s' "${e#*=}"; return 0; }; done; return 1; }
+text_number_fallback() { local k="$1.$2" e; for e in $TEXT_NUMBER_FALLBACK; do [ "${e%%=*}" = "$k" ] && { printf '%s' "${e#*=}"; return 0; }; done; printf '0'; }
 
 # plan_table <table>: sets COLS (PostgreSQL column list) and EXPRS (MySQL
 # select list) for the columns both sides have, plus the required constants.
@@ -2331,6 +2338,10 @@ plan_table() {
     mtype="$(printf '%s\n' "$mcols" | awk -F'\t' -v c="$col" '$1==c{print $2}')"
     if [ -n "$mtype" ]; then
       expr="$(column_expr "$col" "$mtype")"
+      case "$dtype:$mtype" in
+        smallint:*char|smallint:*text|integer:*char|integer:*text|bigint:*char|bigint:*text)
+          expr="IF(\`$col\` REGEXP '^-?[0-9]+\$', \`$col\`, '$(text_number_fallback "$t" "$col")')" ;;
+      esac
     elif [ "$nullable" = YES ] || [ -n "$def" ]; then
       continue
     else
