@@ -165,6 +165,17 @@ creates the new tables (`knowledge_gaps`, `answer_checks`,
 `answer_check_runs`) at start; `deploy/sql/ai-postgres-schema.sql` carries
 them too. Settings: `deploy/templates/ai-service.env.template`.
 
+**Community and knowledge gaps.** Where an App's community is on, its
+agents' knowledge gaps (Agent settings, the tab formerly called Unanswered)
+can be sent to the community as open questions; when an answered topic goes
+into the answering agent's knowledge, the linked and nearest open gaps are
+searched again and closed by the community. Harvested candidates are checked
+against the agent's knowledge, and the review queue puts those that answer a
+gap first and those the agent already knows last. Answered topics are offered
+as answer checks. Nothing changes for Apps without a community; the
+ai-service adds two columns to `knowledge_gaps` at start (also in
+`deploy/sql/ai-postgres-schema.sql`).
+
 **Paid plans first (where plans are enforced).** On a server that sells plans
 (or the hosted service), Apps on a paid plan get a larger daily indexing
 allowance (`AI_PAID_DAILY_INDEXING_TOKEN_CAP`, 20M tokens; the default for

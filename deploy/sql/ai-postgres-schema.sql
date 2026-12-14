@@ -85,6 +85,9 @@ CREATE TABLE IF NOT EXISTS knowledge_gaps (
     embedding_model text
 );
 CREATE INDEX IF NOT EXISTS knowledge_gaps_owner_idx ON knowledge_gaps (app_id, agent_id, last_at DESC);
+-- The community topic a gap was asked in or answered by, and who resolved it.
+ALTER TABLE knowledge_gaps ADD COLUMN IF NOT EXISTS community_url text;
+ALTER TABLE knowledge_gaps ADD COLUMN IF NOT EXISTS resolved_by text;
 
 CREATE TABLE IF NOT EXISTS answer_checks (
     agent_id text PRIMARY KEY,
