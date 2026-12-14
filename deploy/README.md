@@ -1177,9 +1177,18 @@ The deployment system sets up:
   - SSL/TLS encryption
 
 - **AI Service** (optional)
-  - OpenAI-compatible AI integration via configurable `ai.ai_api_url` + `ai.ai_api_key`
+  - OpenAI-compatible AI integration via configurable `ai.ai_api_url` + `ai.ai_api_key`;
+    Anthropic (`ai.anthropic_api_key`), AWS Bedrock and an App's own endpoint are set in
+    Server settings or the App's AI models tab. `ai.chat_model: auto` (default) picks
+    Claude Sonnet 5.5 with an Anthropic key, otherwise gpt-6-luna
+  - Spend caps on by default: $2 per App and $20 per server a day (Server settings)
   - Can be disabled entirely for enterprise installs via `features.ai_service: false`
-  - RAG capabilities
+  - RAG capabilities: 1536-dimension vectors (halfvec), reranking, extra queries when
+    the answer is missing; knowledge gaps and answer checks per agent. Schema changes
+    are applied by the service at start (`deploy/sql/ai-postgres-schema.sql` mirrors them)
+  - Crawler: plain HTTP first, the headless browser only where a site needs it, sitemap
+    refreshes, robots.txt; capped at one core (`CRAWLER_CPUS`), settings in
+    `deploy/templates/crawler.env.template`
   - Runs under PM2 in this deployment flow; `crawler` remains Dockerized
   - Uses MongoDB plus a Postgres / pgvector database referenced by `PG_URL`
   - By default deploy provisions a dedicated managed pgvector database via `deploy/docker-compose.ai.yml`
