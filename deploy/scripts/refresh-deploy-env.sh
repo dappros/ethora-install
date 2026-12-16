@@ -570,7 +570,8 @@ message_audit_url="$(read_config '.services.ejabberd.message_audit_url // ""')"
 # domain (translate service isn't present on every install). Empty with the
 # install's own translate service on (services.translate.enabled) means that
 # service, which ejabberd reaches over the docker network; empty otherwise keeps
-# the repo default.
+# the repo default, an empty translate_url: translation off, the chat server
+# sends nothing anywhere.
 translate_url="$(read_config '.services.ejabberd.translate_url // ""')"
 translate_internal_url="http://translate:3000/translate?"
 translate_url_clear="false"
@@ -579,7 +580,8 @@ if [ -z "$translate_url" ]; then
     translate_url="$translate_internal_url"
   elif grep -qxF "export TRANSLATE_URL=\"$translate_internal_url\"" "$ENV_FILE" 2>/dev/null; then
     # The service was switched off: drop the URL derived for it, so ejabberd
-    # goes back to the repo default instead of a container that is gone.
+    # goes back to the repo default (translation off) instead of a container
+    # that is gone.
     translate_url_clear="true"
   fi
 fi
