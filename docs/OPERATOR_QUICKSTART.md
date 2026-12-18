@@ -4,9 +4,11 @@ The commands to install, update, roll back and check an Ethora instance you
 operate yourself. This page is meant to be sent as a link; the full
 reference is [`deploy/README.md`](../deploy/README.md).
 
-The examples assume Ubuntu 22.04 or 24.04, a user named `ubuntu` with
-`sudo`, DNS records for your hosts pointing at the machine, and read
-access to the `ethora-install-shared` repository through a deploy key at
+The examples assume Ubuntu 22.04 or 24.04 on a host with 4 GB of RAM for
+Core or 8 GB with the Enterprise modules (16 GB recommended with moderation
+and the crawler on), a user named `ubuntu` with `sudo`, DNS records for
+your hosts pointing at the machine, and read access to the
+`ethora-install-shared` repository through a deploy key at
 `/home/ubuntu/.ssh/id_ed25519`. Replace `2609` with the release line you
 were given.
 

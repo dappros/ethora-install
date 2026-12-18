@@ -124,6 +124,24 @@ crawl and could take every core of a small host. Raise it on a larger host.
 The container now runs with `init: true`, which reaps the browser processes
 each crawl used to leave behind as defunct entries.
 
+**Host memory: sizes, swappiness, crawler cap.** The documented host sizes
+are now per edition: Core 4 GB of RAM (8 GB recommended), Enterprise
+modules 8 GB (16 GB recommended with moderation and the crawler on); a 4 GB
+host runs the Enterprise modules for an evaluation only, with the swap file
+carrying the rest. Every install and update now writes `vm.swappiness = 10`
+to `/etc/sysctl.d/99-ethora-swappiness.conf` and applies it: with the kernel
+default of 60 the hosts paged 3.5 to 4 GB out while RAM was still free, and
+one froze swap-thrashing under load. `ETHORA_SWAPPINESS=<0-200>` (in
+`deploy/.deploy.env`, or the environment of the script) picks another value,
+`keep` leaves the host's setting alone. The crawler container is capped at
+1 GB of memory next to its one core (`CRAWLER_MEM_LIMIT`, default `1g`; one
+crawl reached 1030 MB on a 4 GB host): a crawl that needs more fails on its
+own, with the browser process ended by the kernel, and the service keeps
+running; raise it on a larger host. `databases.mongo.cache_gb` in `deploy.yml`
+caps the MongoDB cache, whose default of half the host RAM minus 1 GB left
+nothing for the rest on an 8 GB host; the AI Postgres sizing is described
+above.
+
 **Crawling without a browser where possible.** The crawler fetches a site's
 first page both as plain HTML and in the headless browser. When the plain HTML
 carries the same text and links, the site is crawled over plain HTTP and only

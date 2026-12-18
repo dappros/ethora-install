@@ -114,6 +114,12 @@ services:
     # indexing itself stayed under 5%. Capped at one core by default so chat
     # and the API keep a core during a crawl; raise on a larger host.
     cpus: ${CRAWLER_CPUS:-1.0}
+    # And at 1 GB of memory: one crawl reached 1030 MB on QA (median 112 MB)
+    # on a host with 3.8 GB in all. Past the limit the kernel ends the largest
+    # process in the container, the browser, so that crawl fails and the
+    # service carries on, instead of the whole host swapping. Docker allows
+    # as much swap again on top before that happens. Raise on a larger host.
+    mem_limit: ${CRAWLER_MEM_LIMIT:-1g}
     # Reap the browser processes each crawl leaves behind: uvicorn is PID 1
     # and does not, so defunct chrome-headless entries piled up (20 in 90
     # minutes on QA).

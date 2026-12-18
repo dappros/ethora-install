@@ -415,8 +415,8 @@ or unexpected:
 - **Incremental builds.** Backend, frontend, AI service and SDK playground
   are rebuilt only when their source tree changed; the uptime Docker image
   only when `ethora-uptime` changed.
-- **Swap.** Small hosts get a swap file enabled for the duration of the
-  build, the same safeguard as `install.sh`.
+- **Swap.** Small hosts get a swap file, and every host `vm.swappiness = 10`,
+  the same safeguards as `install.sh` ([Host memory](#host-memory)).
 - **Rsync without checksums** by default, which keeps large tree syncs
   fast. `ETHORA_UPDATE_RSYNC_CHECKSUM=true` restores the old behaviour.
 - **Orphan pruning.** When a branch removes files, or a host switches
@@ -833,6 +833,32 @@ its own `ecosystem.config.js`, which reads the same two variables. The `mcp`
 number assumes the session cap `ETHORA_MCP_MAX_SESSIONS` (64, set by the env
 template).
 
+### Host memory
+
+What `install.sh` and `update.sh` set on the host itself, next to the
+service caps above:
+
+- **Swap file.** Hosts with 8 GB or less get a 2 to 4 GB `/swapfile`
+  (min(4 GB, max(2 GB, RAM))) on install and on update; it carries the
+  TypeScript builds and is the safety net under the services.
+  `ETHORA_ENABLE_SWAP=false` skips it.
+- **Swappiness.** Every install and update writes `vm.swappiness = 10` to
+  `/etc/sysctl.d/99-ethora-swappiness.conf` and applies it. With the kernel
+  default of 60 the hosts paged 3.5 to 4 GB out while RAM was still free,
+  and production froze swap-thrashing on 2026-11-30; 10 pages out under
+  real pressure only. `ETHORA_SWAPPINESS=<0-200>` picks another value and
+  `keep` leaves the host's setting alone, in the environment of the script
+  or in `deploy/.deploy.env` for `update.sh`.
+- **Crawler.** The crawler container is capped at one core and 1 GB of
+  memory (`CRAWLER_CPUS`, `CRAWLER_MEM_LIMIT`, in `deploy/.deploy.env`): a
+  crawl that needs more fails on its own and the service carries on, instead
+  of the host swapping. Raise both on a larger host.
+- **Databases.** `databases.mongo.cache_gb` in `deploy.yml` caps the MongoDB
+  cache (the mongod default is half the host RAM minus 1 GB, which leaves
+  nothing for the rest on an 8 GB host), and the AI Postgres takes a quarter
+  of the RAM for `shared_buffers` (`services.ai_service.postgres_shared_buffers`
+  and `postgres_effective_cache_size` override it).
+
 ## Repo integration model (how bumps work)
 
 This matters for day-to-day development and deployments:
@@ -897,7 +923,12 @@ legacy layouts the scripts still recognise.
 ### System Requirements
 
 - **OS**: Ubuntu 22.04 or 24.04 (other Debian-based distributions may work)
-- **RAM**: Minimum 4GB, recommended 8GB+
+- **RAM**: Core (API, chat, admin panel, files) 4 GB minimum, 8 GB
+  recommended. With the Enterprise modules (AI service and its Postgres,
+  crawler, moderation, MCP, playground, uptime) 8 GB minimum, 16 GB
+  recommended with moderation and the crawler on. A 4 GB host runs the
+  Enterprise modules for an evaluation only, with the swap file carrying
+  the rest; [Host memory](#host-memory) lists what the installer sets.
 - **Disk**: Minimum 20GB free space
 - **Network**: Public IP address with DNS records configured
 
@@ -1155,7 +1186,7 @@ The commands are in [Install](#install). What the installer does, in order:
 
 1. Checks `sudo` and installs prerequisites that are missing: Docker, Node.js, nginx, certbot, `yq`.
 2. Reads `deploy.yml` and runs `preflight-paths.sh` (source, target and data directories must not overlap).
-3. Enables a swap file on small hosts and copies the source tree into the target directory.
+3. Enables a swap file on small hosts, sets `vm.swappiness = 10` and copies the source tree into the target directory.
 4. Validates `deploy.yml` (`validate.sh`), including the license block.
 5. Renders every `.env` and config file from `deploy.yml` (`setup-env.sh`, `setup-ejabberd-config.sh`).
 6. Obtains or installs TLS certificates and writes the nginx vhosts (`setup-nginx.sh`).
@@ -1191,7 +1222,8 @@ The deployment system sets up:
     the answer is missing; knowledge gaps and answer checks per agent. Schema changes
     are applied by the service at start (`deploy/sql/ai-postgres-schema.sql` mirrors them)
   - Crawler: plain HTTP first, the headless browser only where a site needs it, sitemap
-    refreshes, robots.txt; capped at one core (`CRAWLER_CPUS`), settings in
+    refreshes, robots.txt; capped at one core and 1 GB of memory (`CRAWLER_CPUS`,
+    `CRAWLER_MEM_LIMIT`), settings in
     `deploy/templates/crawler.env.template`
   - Runs under PM2 in this deployment flow; `crawler` remains Dockerized
   - Uses MongoDB plus a Postgres / pgvector database referenced by `PG_URL`

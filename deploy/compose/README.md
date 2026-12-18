@@ -12,7 +12,7 @@ configuration templates; this one needs only Docker.
 ## Install with one command
 
 On a fresh Linux server (Ubuntu 22.04 / 24.04 or similar) with ports 80 and
-443 open, 2 vCPU, 4 GB RAM and 20 GB of disk:
+443 open, 2 vCPU, 4 GB RAM (8 GB recommended) and 20 GB of disk:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dappros/ethora-install/main/deploy/compose/get.sh | sudo bash
@@ -30,8 +30,8 @@ in the browser: `... | sudo bash -s -- --web` serves the setup page on port
 ## Install
 
 On a server with Docker Engine 24+ and the Compose plugin (2.24+), ports 80
-and 443 open, 2 vCPU, 4 GB RAM and 20 GB of disk (30 GB with the Enterprise
-modules):
+and 443 open, 2 vCPU, 4 GB RAM (8 GB recommended) and 20 GB of disk for Core,
+8 GB RAM and 30 GB of disk with the Enterprise modules:
 
 ```bash
 cd ethora-compose            # this directory, copied to the server

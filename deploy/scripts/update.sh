@@ -514,6 +514,47 @@ ensure_swapfile() {
   fi
 }
 
+# Keep the services' working set in RAM. With the kernel default
+# (vm.swappiness=60) QA and production paged 3.5 to 4 GB out while RAM was
+# still free, and production froze swap-thrashing on 2026-11-30. 10 means
+# "page out under real pressure only"; the swap file stays as the safety
+# net. Written to /etc/sysctl.d so it survives a reboot, and applied at once.
+# ETHORA_SWAPPINESS=<0-200> picks another value, "keep" leaves the host's
+# setting alone (in the environment, or in .deploy.env for update.sh).
+ensure_swappiness() {
+  local want="${ETHORA_SWAPPINESS:-10}"
+  if [ "$want" = "keep" ]; then
+    log "vm.swappiness left as it is (ETHORA_SWAPPINESS=keep)"
+    return 0
+  fi
+  if ! printf '%s' "$want" | grep -qE '^[0-9]{1,3}$' || [ "$want" -gt 200 ]; then
+    warn "ETHORA_SWAPPINESS must be a number from 0 to 200 (got '$want'); vm.swappiness left as it is"
+    return 0
+  fi
+  local dir="${ETHORA_SYSCTL_D:-/etc/sysctl.d}"
+  local conf="$dir/99-ethora-swappiness.conf"
+  if [ ! -d "$dir" ]; then
+    warn "$dir not found; vm.swappiness left as it is"
+    return 0
+  fi
+  if ! grep -qsE "^vm\.swappiness *= *${want}\$" "$conf"; then
+    if ! printf '# Written by the Ethora installer (install.sh and update.sh). ETHORA_SWAPPINESS=<0-200>\n# picks another value, ETHORA_SWAPPINESS=keep stops managing it.\nvm.swappiness = %s\n' "$want" > "$conf" 2>/dev/null; then
+      warn "Could not write $conf; vm.swappiness left as it is"
+      return 0
+    fi
+    log "vm.swappiness = $want written to $conf"
+  fi
+  local have
+  have="$(sysctl -n vm.swappiness 2>/dev/null || cat /proc/sys/vm/swappiness 2>/dev/null || true)"
+  if [ "$have" != "$want" ]; then
+    if sysctl -q -w "vm.swappiness=$want" >/dev/null 2>&1; then
+      log "vm.swappiness ${have:-unknown} -> $want"
+    else
+      warn "Could not set vm.swappiness now (still ${have:-unknown}); $conf applies at the next boot"
+    fi
+  fi
+}
+
 is_active_submodule_checkout() {
   local repo_root="$1"
   local path="$2"
@@ -862,6 +903,7 @@ compose() {
 }
 
 ensure_swapfile
+ensure_swappiness
 ensure_ffmpeg
 ensure_node_major
 warn_if_data_paths_confusable

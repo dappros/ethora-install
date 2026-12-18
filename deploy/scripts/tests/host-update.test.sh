@@ -182,6 +182,38 @@ for svc in backend backend-jobs backend-bc-worker push push-worker ai-service mc
 done; ok "backend, jobs, bc-worker, push, push-worker, ai-service and mcp start with their caps"
 grep -qF -- 'pm2 start index.js --name docs-parse $(node_caps docs-parse)' "$S/setup-node-services.sh" && ok "the docs-parse fallback start carries its caps (the ecosystem file has its own)" || fail "docs-parse fallback"
 
+echo "# install.sh / update.sh: vm.swappiness is managed through /etc/sysctl.d (DPP-880)"
+sed -n '/^ensure_swappiness()/,/^}/p' "$S/update.sh" | tr -d '\r' > "$T/swappiness.sh"
+[ -s "$T/swappiness.sh" ] && bash -n "$T/swappiness.sh" && ok "ensure_swappiness parses" || fail "function missing or broken"
+# install.sh carries the same function, indented like the rest of that file.
+diff <(sed 's/^[[:space:]]*//' "$T/swappiness.sh") <(sed -n '/^ensure_swappiness()/,/^}/p' "$S/install.sh" | tr -d '\r' | sed 's/^[[:space:]]*//') >/dev/null \
+  && ok "install.sh has the same function" || fail "install.sh and update.sh differ"
+mkdir -p "$T/sysctl.d" "$T/bin"
+# A sysctl that keeps its value in a file and counts the writes.
+printf '#!/bin/bash\ncase "$*" in\n  "-n vm.swappiness") cat "$SYSCTL_STATE" ;;\n  "-q -w vm.swappiness="*) v="$*"; echo "${v##*=}" > "$SYSCTL_STATE"; echo w >> "$SYSCTL_CALLS" ;;\n  *) exit 1 ;;\nesac\n' > "$T/bin/sysctl"
+chmod +x "$T/bin/sysctl"; echo 60 > "$T/state"; : > "$T/calls"
+sw() { PATH="$T/bin:$PATH" SYSCTL_STATE="$T/state" SYSCTL_CALLS="$T/calls" ETHORA_SYSCTL_D="${ETHORA_SYSCTL_D:-$T/sysctl.d}" bash -c 'log() { echo "[log] $*"; }; warn() { echo "[warn] $*"; }; source "$1"; ensure_swappiness' _ "$T/swappiness.sh" 2>&1; }
+conf="$T/sysctl.d/99-ethora-swappiness.conf"
+out="$(sw)"
+grep -qx 'vm.swappiness = 10' "$conf" 2>/dev/null && ok "99-ethora-swappiness.conf written with 10" || fail "conf" "$out; $(cat "$conf" 2>/dev/null)"
+[ "$(cat "$T/state")" = 10 ] && [ "$(grep -c . "$T/calls")" = 1 ] && echo "$out" | grep -q '60 -> 10' && ok "applied at once and logged" || fail "sysctl -w" "$out"
+out="$(sw)"
+[ "$(grep -c . "$T/calls")" = 1 ] && ! echo "$out" | grep -q 'written' && ok "a second run changes nothing" || fail "idempotence" "$out"
+out="$(ETHORA_SWAPPINESS=30 sw)"
+grep -qx 'vm.swappiness = 30' "$conf" && [ "$(cat "$T/state")" = 30 ] && ok "ETHORA_SWAPPINESS=30 picks another value" || fail "other value" "$out; $(cat "$conf")"
+out="$(ETHORA_SWAPPINESS=keep sw)"
+grep -qx 'vm.swappiness = 30' "$conf" && [ "$(cat "$T/state")" = 30 ] && echo "$out" | grep -q 'keep' && ok "ETHORA_SWAPPINESS=keep leaves everything alone" || fail "keep" "$out"
+out="$(ETHORA_SWAPPINESS=lots sw)"
+echo "$out" | grep -q '0 to 200' && [ "$(cat "$T/state")" = 30 ] && grep -qx 'vm.swappiness = 30' "$conf" && ok "a bad value warns and changes nothing" || fail "bad value" "$out"
+out="$(ETHORA_SYSCTL_D="$T/absent" sw)"
+echo "$out" | grep -q 'not found' && [ "$(cat "$T/state")" = 30 ] && ok "no /etc/sysctl.d: a warning, nothing else" || fail "missing dir" "$out"
+grep -q '^ensure_swappiness$' "$S/update.sh" && grep -q '^    ensure_swappiness$' "$S/install.sh" && ok "it runs on every install and update" || fail "not called"
+
+echo "# docker-compose.enterprise.yml: the crawler container has a memory limit next to its CPU cap (DPP-880)"
+awk '/^  crawler:/{f=1} f && /^  [a-z]/ && !/^  crawler:/{f=0} f' "$ROOT/deploy/docker-compose.enterprise.yml" | tr -d '\r' > "$T/crawler.yml"
+grep -q '^    mem_limit: \${CRAWLER_MEM_LIMIT:-1g}$' "$T/crawler.yml" && ok "crawler: mem_limit 1g, CRAWLER_MEM_LIMIT overrides" || fail "crawler mem_limit" "$(grep -n 'mem_limit\|cpus' "$T/crawler.yml")"
+grep -q '^    cpus: \${CRAWLER_CPUS:-1.0}$' "$T/crawler.yml" && ok "crawler: the one-core cap is still there" || fail "crawler cpus"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
