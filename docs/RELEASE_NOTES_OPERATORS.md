@@ -28,6 +28,21 @@ keeps using the shipped copy. Three server settings on the admin panel
 `SIGNUP_DISPOSABLE_LIST_URL` changes or (empty) stops the download. Details:
 `docs/TRUST_AND_SAFETY.md` section 19.
 
+**Announcement channels; needs the new ejabberd image and a restart.** An
+App admin can make an App room a channel where only the App's admins post
+and members comment in threads and react (`PUT
+/v2/apps/:appId/chats/:chatId/channel`). The chat server enforces it:
+mod_ethora gains a message filter and three admin commands
+(`ethora_set_channel_policy`, `ethora_clear_channel_policy`,
+`ethora_get_channel_policy`, reached through the existing `api_permissions`
+entries). Update the xmpp service with the rest of the release; on its first
+start mod_ethora creates the table `ethora_channel_policy` in ejabberd's
+database (PostgreSQL, or MySQL on an install not yet moved), which needs no
+step from you. Until ejabberd runs the new image, setting a policy answers
+502 and nothing changes; rooms without a policy behave as before. backend-jobs
+re-sends the policies every 15 minutes (`CHAT_CHANNELS_RECONCILE_SCHEDULE`
+to change it). Details: `docs/ANNOUNCEMENT_CHANNELS.md`.
+
 ## 2610 (development line, September 2026)
 
 **Community: public forum pages built from chats, with an AI assistant;
