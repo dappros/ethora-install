@@ -524,6 +524,13 @@ update_env_var "AI_API_URL" "$ai_api_url"
 update_env_var "AI_API_KEY" "$ai_api_key"
 update_env_var "AI_CHAT_MODEL" "$ai_chat_model"
 update_env_var "AI_EMBEDDING_MODEL" "$ai_embedding_model"
+# Long agent replies (ai.reply_*); empty = the AI service default.
+update_env_var "AI_REPLY_MAX_TOKENS" "$(read_config '.ai.reply_max_tokens // ""')"
+update_env_var "AI_REPLY_MAX_CONTINUATIONS" "$(read_config '.ai.reply_max_continuations // ""')"
+update_env_var "AI_REPLY_TRUNCATED_NOTE" "$(read_config '.ai.reply_truncated_note // ""')"
+update_env_var "AI_REPLY_DEADLINE_SEC" "$(read_config '.ai.reply_deadline_sec // ""')"
+update_env_var "AI_LLM_REQUEST_TIMEOUT_SEC" "$(read_config '.ai.request_timeout_sec // ""')"
+update_env_var "AI_CONVERSATION_MAX_LAST_REPLY_TOKENS" "$(read_config '.ai.history_last_reply_tokens // ""')"
 
 # Firebase web config for base app social login
 firebase_web_api_key="$(read_config '.integrations.firebase.web.api_key // ""')"

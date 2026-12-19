@@ -357,6 +357,11 @@ and `AI_API_URL`, `AI_CHAT_MODEL`, `AI_EMBEDDING_MODEL` for another
 provider or model. Embeddings live in the bundled Postgres (volume
 `ethora_ai-postgres`; back it up with the others); `AI_PG_URL` points
 ai-service at a Postgres of your own with the pgvector extension instead.
+Long agent replies are continued past `AI_REPLY_MAX_TOKENS` and sent to the
+room in parts; `AI_REPLY_MAX_CONTINUATIONS`, `AI_REPLY_DEADLINE_SEC`,
+`AI_REPLY_TRUNCATED_NOTE`, `AI_LLM_REQUEST_TIMEOUT_SEC` and
+`AI_CONVERSATION_MAX_LAST_REPLY_TOKENS` tune it (`.env.example`; empty = the
+ai-service default).
 The widget's long-lived script URL carries a version suffix
 (`assistant<WIDGET_SCRIPT_VERSION>.js`), fixed at the first start and kept,
 so pages that embed it keep working across updates. `docker compose

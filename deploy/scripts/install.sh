@@ -1256,6 +1256,13 @@ parse_config() {
     export AI_API_KEY=$(yq eval '.ai.ai_api_key // ""' "$CONFIG_FILE")
     export AI_CHAT_MODEL=$(yq eval '.ai.chat_model // "gpt-5.6-luna"' "$CONFIG_FILE")
     export AI_EMBEDDING_MODEL=$(yq eval '.ai.embedding_model // "text-embedding-3-small"' "$CONFIG_FILE")
+    # Long agent replies (ai.reply_*); empty = the AI service default.
+    export AI_REPLY_MAX_TOKENS=$(yq eval '.ai.reply_max_tokens // ""' "$CONFIG_FILE")
+    export AI_REPLY_MAX_CONTINUATIONS=$(yq eval '.ai.reply_max_continuations // ""' "$CONFIG_FILE")
+    export AI_REPLY_TRUNCATED_NOTE=$(yq eval '.ai.reply_truncated_note // ""' "$CONFIG_FILE")
+    export AI_REPLY_DEADLINE_SEC=$(yq eval '.ai.reply_deadline_sec // ""' "$CONFIG_FILE")
+    export AI_LLM_REQUEST_TIMEOUT_SEC=$(yq eval '.ai.request_timeout_sec // ""' "$CONFIG_FILE")
+    export AI_CONVERSATION_MAX_LAST_REPLY_TOKENS=$(yq eval '.ai.history_last_reply_tokens // ""' "$CONFIG_FILE")
     if [ -z "$AI_API_KEY" ] || [ "$AI_API_KEY" == "null" ]; then
         export AI_API_KEY=$(yq eval '.ai.openai_api_key // ""' "$CONFIG_FILE")
     fi
@@ -1670,6 +1677,12 @@ export AI_API_URL="${AI_API_URL:-https://api.openai.com/v1}"
 export AI_API_KEY="${AI_API_KEY:-}"
 export AI_CHAT_MODEL="${AI_CHAT_MODEL:-gpt-5.6-luna}"
 export AI_EMBEDDING_MODEL="${AI_EMBEDDING_MODEL:-text-embedding-3-small}"
+export AI_REPLY_MAX_TOKENS="${AI_REPLY_MAX_TOKENS:-}"
+export AI_REPLY_MAX_CONTINUATIONS="${AI_REPLY_MAX_CONTINUATIONS:-}"
+export AI_REPLY_TRUNCATED_NOTE="${AI_REPLY_TRUNCATED_NOTE:-}"
+export AI_REPLY_DEADLINE_SEC="${AI_REPLY_DEADLINE_SEC:-}"
+export AI_LLM_REQUEST_TIMEOUT_SEC="${AI_LLM_REQUEST_TIMEOUT_SEC:-}"
+export AI_CONVERSATION_MAX_LAST_REPLY_TOKENS="${AI_CONVERSATION_MAX_LAST_REPLY_TOKENS:-}"
 export COINBASE_PRIVATE="${COINBASE_PRIVATE:-}"
 export EXTERNAL_BC_NETWORKNAME="${EXTERNAL_BC_NETWORKNAME:-}"
 export EXTERNAL_BC_WS="${EXTERNAL_BC_WS:-}"

@@ -43,6 +43,28 @@ step from you. Until ejabberd runs the new image, setting a policy answers
 re-sends the policies every 15 minutes (`CHAT_CHANNELS_RECONCILE_SCHEDULE`
 to change it). Details: `docs/ANNOUNCEMENT_CHANNELS.md`.
 
+**Long agent replies are continued and sent in parts.** A reply that ran
+into the completion limit used to stop mid-sentence and go out as if it
+were complete; a long request on a slow model ran past the 90 s reply
+deadline and got "AI service is temporarily unavailable". Now the AI service
+asks the model to continue, up to three more times, and sends what is ready
+to the room before each continuation, so one answer can arrive as up to four
+consecutive messages from the agent. The reply deadline applies to each
+part. A reply that is still cut after the last part ends with a note
+telling the reader to say "continue"; agents are also told not to claim
+work they have not delivered. Each part counts toward the App's daily AI
+token cap, so a long answer costs up to four times as much as before.
+Nothing to do on update. New optional keys under `ai:` in `deploy.yml`
+(empty = the default): `reply_max_tokens` (2000 per part),
+`reply_max_continuations` (3; 0 turns continuation off),
+`reply_truncated_note` (English by default; set it in your users'
+language), `reply_deadline_sec` (90), `request_timeout_sec` (60) and
+`history_last_reply_tokens` (3000). Compose installs take the same settings
+as `AI_REPLY_MAX_TOKENS`, `AI_REPLY_MAX_CONTINUATIONS`,
+`AI_REPLY_TRUNCATED_NOTE`, `AI_REPLY_DEADLINE_SEC`,
+`AI_LLM_REQUEST_TIMEOUT_SEC` and `AI_CONVERSATION_MAX_LAST_REPLY_TOKENS` in
+`.env`.
+
 ## 2610 (development line, September 2026)
 
 **Community: public forum pages built from chats, with an AI assistant;

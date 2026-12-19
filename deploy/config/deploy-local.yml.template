@@ -256,6 +256,13 @@ ai:
   ai_api_key: ""
   chat_model: "gpt-5.6-luna"
   embedding_model: "text-embedding-3-small"
+  # Long agent replies; empty = the AI service default (see deploy.yml.template).
+  reply_max_tokens: ""
+  reply_max_continuations: ""
+  reply_truncated_note: ""
+  reply_deadline_sec: ""
+  request_timeout_sec: ""
+  history_last_reply_tokens: ""
 
 # Web3 / blockchain providers (optional)
 blockchain:

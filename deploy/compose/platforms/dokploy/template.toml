@@ -91,6 +91,12 @@ env = [
   "AI_API_KEY=",
   "AI_CHAT_MODEL=gpt-5.6-luna",
   "AI_EMBEDDING_MODEL=text-embedding-3-small",
+  "AI_REPLY_MAX_TOKENS=",
+  "AI_REPLY_MAX_CONTINUATIONS=",
+  "AI_REPLY_TRUNCATED_NOTE=",
+  "AI_REPLY_DEADLINE_SEC=",
+  "AI_LLM_REQUEST_TIMEOUT_SEC=",
+  "AI_CONVERSATION_MAX_LAST_REPLY_TOKENS=",
   "AI_PG_URL=",
   "WIDGET_SCRIPT_VERSION=",
   "PUSH_PLATFORM_PROJECT_ID=",
@@ -1060,6 +1066,13 @@ def AI_API_URL https://api.openai.com/v1
 def AI_API_KEY ""
 def AI_CHAT_MODEL gpt-5.6-luna
 def AI_EMBEDDING_MODEL text-embedding-3-small
+# Long agent replies; empty = the AI service default.
+def AI_REPLY_MAX_TOKENS ""
+def AI_REPLY_MAX_CONTINUATIONS ""
+def AI_REPLY_TRUNCATED_NOTE ""
+def AI_REPLY_DEADLINE_SEC ""
+def AI_LLM_REQUEST_TIMEOUT_SEC ""
+def AI_CONVERSATION_MAX_LAST_REPLY_TOKENS ""
 def ERRORS_AI_DSN ""
 def ENABLE_SWAGGER true
 def ENABLE_SWAGGER_INTERNAL false
@@ -2948,6 +2961,15 @@ AI_API_KEY={{AI_API_KEY}}
 AI_CHAT_MODEL={{AI_CHAT_MODEL}}
 AI_EMBEDDING_MODEL={{AI_EMBEDDING_MODEL}}
 PG_URL={{AI_PG_URL}}
+
+# Long agent replies (deploy.yml ai.reply_*, see services/ai/README.md).
+# Empty = the AI service default.
+AI_REPLY_MAX_TOKENS={{AI_REPLY_MAX_TOKENS}}
+AI_REPLY_MAX_CONTINUATIONS={{AI_REPLY_MAX_CONTINUATIONS}}
+AI_REPLY_TRUNCATED_NOTE={{AI_REPLY_TRUNCATED_NOTE}}
+AI_REPLY_DEADLINE_SEC={{AI_REPLY_DEADLINE_SEC}}
+AI_LLM_REQUEST_TIMEOUT_SEC={{AI_LLM_REQUEST_TIMEOUT_SEC}}
+AI_CONVERSATION_MAX_LAST_REPLY_TOKENS={{AI_CONVERSATION_MAX_LAST_REPLY_TOKENS}}
 
 # Error tracker (Bugsink on the central monitoring server, Sentry protocol):
 # services.monitoring.errors.ai in deploy.yml. Empty = ai-service reports nothing.

@@ -446,7 +446,8 @@ else
   done
   for kv in PORT=8013 AI_SERVICE_SECRET=aisec 'XMPP_SERVICE=ws://xmpp:5280/ws' XMPP_HOST=xmpp.chat.example.com 'MONGO_URL=mongodb://mongo:27017/aiservice?directConnection=true' \
             'BACKEND_MONGO_URL=mongodb://mongo:27017/ethora_prod?directConnection=true' 'PLATFORM_API_URL=http://api:8080' 'AI_API_URL=https://api.openai.com/v1' AI_API_KEY=sk-test \
-            AI_CHAT_MODEL=gpt-5.6-luna AI_EMBEDDING_MODEL=text-embedding-3-small 'PG_URL=postgresql://ai_embeddings:pgpw@ai-postgres:5432/ai_service_embeddings_db'; do
+            AI_CHAT_MODEL=gpt-5.6-luna AI_EMBEDDING_MODEL=text-embedding-3-small 'PG_URL=postgresql://ai_embeddings:pgpw@ai-postgres:5432/ai_service_embeddings_db' \
+            AI_REPLY_MAX_TOKENS= AI_REPLY_MAX_CONTINUATIONS= AI_REPLY_TRUNCATED_NOTE= AI_REPLY_DEADLINE_SEC= AI_LLM_REQUEST_TIMEOUT_SEC= AI_CONVERSATION_MAX_LAST_REPLY_TOKENS=; do
     grep -qxF "$kv" "$aie" && ok "ai, ai-service.env: $kv" || fail "ai, ai-service.env: $kv" "$(grep "^${kv%%=*}=" "$aie")"
   done
   ! grep -nE '\{\{|_PLACEHOLDER' "$aie" "$RA/config/ai/docs-parse.env" "$RA/config/widget/widget.env" >/dev/null && ok "ai env files have no unrendered placeholders" \
@@ -466,6 +467,12 @@ else
   grep -qxF 'PG_URL=postgresql://u:p@pg.internal:5432/vec' "$RA2/config/ai/ai-service.env" && grep -q '^w.example.com {$' "$RA2/config/caddy/Caddyfile" \
     && grep -qxF 'VITE_WIDGET_URL=https://w.example.com/assistant.js' "$RA2/config/frontend/frontend.env" \
     && ok "ai by flag (no profile): external Postgres and explicit widget host" || fail "ai by flag" "$(grep -n 'PG_URL\|^w\.' "$RA2/config/ai/ai-service.env" "$RA2/config/caddy/Caddyfile")"
+  RA4="$T/ra4"; mkdir -p "$RA4"
+  rcfg "$RA4" "${renv[@]}" COMPOSE_PROFILES=ai AI_SERVICE_SECRET=a DOCS_PARSE_SECRET=b AI_POSTGRES_PASSWORD=c WIDGET_SCRIPT_VERSION=2610 \
+    AI_REPLY_MAX_TOKENS=4000 AI_REPLY_MAX_CONTINUATIONS=0 'AI_REPLY_TRUNCATED_NOTE=(Cut off. Say "continue".)' AI_REPLY_DEADLINE_SEC=180 AI_LLM_REQUEST_TIMEOUT_SEC=120 AI_CONVERSATION_MAX_LAST_REPLY_TOKENS=2500 >/dev/null 2>&1
+  for kv in AI_REPLY_MAX_TOKENS=4000 AI_REPLY_MAX_CONTINUATIONS=0 'AI_REPLY_TRUNCATED_NOTE=(Cut off. Say "continue".)' AI_REPLY_DEADLINE_SEC=180 AI_LLM_REQUEST_TIMEOUT_SEC=120 AI_CONVERSATION_MAX_LAST_REPLY_TOKENS=2500; do
+    grep -qxF "$kv" "$RA4/config/ai/ai-service.env" && ok "ai, long replies: $kv" || fail "ai, long replies: $kv" "$(grep "^${kv%%=*}=" "$RA4/config/ai/ai-service.env")"
+  done
   RA3="$T/ra3"; mkdir -p "$RA3"
   rcfg "$RA3" PUBLIC_URL=https://chat.example.com ADMIN_EMAIL=ops@example.com COMPOSE_PROFILES=ai >/dev/null 2>&1
   grep -qxF 'VITE_WIDGET_URL=https://chat.example.com/widget/assistant.js' "$RA3/config/frontend/frontend.env" && grep -q 'handle /widget/\* {' "$RA3/config/caddy/Caddyfile" \

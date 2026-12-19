@@ -929,6 +929,13 @@ x-file-render-config: &file-render-config
     def AI_API_KEY ""
     def AI_CHAT_MODEL gpt-5.6-luna
     def AI_EMBEDDING_MODEL text-embedding-3-small
+    # Long agent replies; empty = the AI service default.
+    def AI_REPLY_MAX_TOKENS ""
+    def AI_REPLY_MAX_CONTINUATIONS ""
+    def AI_REPLY_TRUNCATED_NOTE ""
+    def AI_REPLY_DEADLINE_SEC ""
+    def AI_LLM_REQUEST_TIMEOUT_SEC ""
+    def AI_CONVERSATION_MAX_LAST_REPLY_TOKENS ""
     def ERRORS_AI_DSN ""
     def ENABLE_SWAGGER true
     def ENABLE_SWAGGER_INTERNAL false

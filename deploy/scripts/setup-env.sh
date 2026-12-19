@@ -785,6 +785,13 @@ replace_template() {
     replace_literal "{{PLATFORM_API_URL}}" "http://localhost:${BACKEND_PORT}"
     replace_literal "{{AI_CHAT_MODEL}}" "${AI_CHAT_MODEL:-gpt-5.6-luna}"
     replace_literal "{{AI_EMBEDDING_MODEL}}" "${AI_EMBEDDING_MODEL:-text-embedding-3-small}"
+    # Long agent replies (ai.reply_*); empty = the AI service default.
+    replace_literal "{{AI_REPLY_MAX_TOKENS}}" "${AI_REPLY_MAX_TOKENS:-}"
+    replace_literal "{{AI_REPLY_MAX_CONTINUATIONS}}" "${AI_REPLY_MAX_CONTINUATIONS:-}"
+    replace_literal "{{AI_REPLY_TRUNCATED_NOTE}}" "${AI_REPLY_TRUNCATED_NOTE:-}"
+    replace_literal "{{AI_REPLY_DEADLINE_SEC}}" "${AI_REPLY_DEADLINE_SEC:-}"
+    replace_literal "{{AI_LLM_REQUEST_TIMEOUT_SEC}}" "${AI_LLM_REQUEST_TIMEOUT_SEC:-}"
+    replace_literal "{{AI_CONVERSATION_MAX_LAST_REPLY_TOKENS}}" "${AI_CONVERSATION_MAX_LAST_REPLY_TOKENS:-}"
     replace_literal "{{AI_PG_URL}}" "${AI_PG_URL:-}"
 
     # Blockchain providers (placeholders; relevant only when BLOCKCHAIN_ENABLED=true)

@@ -657,6 +657,17 @@ ai:
   ai_api_key: ""                           # API key for your AI model/provider; leave empty for unauthenticated/self-hosted setups
   chat_model: "gpt-5.6-luna"               # Chat/completions model name (per-agent override: Agent.llmModel)
   embedding_model: "text-embedding-3-small" # Embeddings model name
+  # Long agent replies. Empty = the AI service default (in brackets). A reply
+  # that stops on reply_max_tokens is continued up to reply_max_continuations
+  # more times and sent to the room in parts; reply_deadline_sec limits each
+  # part. A reply still cut after the last part ends with reply_truncated_note
+  # (default: an English line asking the reader to say "continue").
+  reply_max_tokens: ""            # AI_REPLY_MAX_TOKENS: completion tokens per part (2000)
+  reply_max_continuations: ""     # AI_REPLY_MAX_CONTINUATIONS: 0 = never continue (3)
+  reply_truncated_note: ""        # AI_REPLY_TRUNCATED_NOTE: e.g. in your users' language
+  reply_deadline_sec: ""          # AI_REPLY_DEADLINE_SEC: per part, then the fallback line (90)
+  request_timeout_sec: ""         # AI_LLM_REQUEST_TIMEOUT_SEC: one call to the model provider (60)
+  history_last_reply_tokens: ""   # AI_CONVERSATION_MAX_LAST_REPLY_TOKENS: the agent's newest message in history (3000)
 
 # Web3 / blockchain providers (optional; only needed when features.blockchain=true)
 blockchain:
