@@ -12,6 +12,22 @@ supported, read every section in between. New `deploy.yml` keys always
 have a default, so an unedited file keeps working; the notes say when the
 default is not what you want.
 
+## 2701 (January 2027)
+
+**Sign-up refuses disposable email addresses, on by default.** Self-service
+sign-up (email form, first social sign-in, the OAuth consent page) now
+answers `403 SIGNUP_EMAIL_DISPOSABLE` for throwaway mailbox domains such as
+mailinator.com, in every App. Admin and B2B provisioning are not affected.
+The list ships with the API and backend-jobs refreshes it daily from GitHub
+(raw.githubusercontent.com); an install without outbound internet access
+keeps using the shipped copy. Three server settings on the admin panel
+(Users tab, Accounts), no `deploy.yml` change needed:
+`SIGNUP_BLOCK_DISPOSABLE_EMAIL` turns the check off,
+`SIGNUP_DISPOSABLE_EMAIL_ALLOWLIST` lets test domains through (add
+`mailinator.com` on a QA install whose testers sign up with it), and
+`SIGNUP_DISPOSABLE_LIST_URL` changes or (empty) stops the download. Details:
+`docs/TRUST_AND_SAFETY.md` section 19.
+
 ## 2610 (development line, September 2026)
 
 **Community: public forum pages built from chats, with an AI assistant;
