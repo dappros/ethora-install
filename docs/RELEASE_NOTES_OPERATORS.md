@@ -28,6 +28,24 @@ keeps using the shipped copy. Three server settings on the admin panel
 `SIGNUP_DISPOSABLE_LIST_URL` changes or (empty) stops the download. Details:
 `docs/TRUST_AND_SAFETY.md` section 19.
 
+**AI agents follow content and safety rules; nothing to do on update.**
+Every agent reply now carries a safety block. Agents refuse sexual content
+and do not carry on a sexual roleplay. By default they also stay neutral on
+politics with no slogans, do not promote things they were not given, do not
+name the AI model, and give only general information on health, legal and
+money questions. An agent owner can turn those defaults off per agent
+("Neutral content defaults" in the agent settings, `safety: 'off'`), and an
+agent's instructions can set another policy on them. Sexual content is
+decided by a new Trust & Safety server setting, `TS_AGENT_SEXUAL_CONTENT`
+(admin panel, Trust & Safety tab; live, no restart, no `deploy.yml` key):
+`refuse` by default, so nothing changes unless you allow it. `allow` (also
+set by the Adult preset) lets an agent whose instructions provide for adult
+content write it, only in a private chat with a user who declared 18+.
+Group and visitor rooms, scheduled posts and anything involving minors stay
+refused. An App admin can still refuse it for their App. The setting
+applies whether or not automatic moderation is on. Details:
+`docs/TRUST_AND_SAFETY.md` section 20.
+
 **Announcement channels; needs the new ejabberd image and a restart.** An
 App admin can make an App room a channel where only the App's admins post
 and members comment in threads and react (`PUT
