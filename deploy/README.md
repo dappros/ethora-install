@@ -414,7 +414,20 @@ or unexpected:
   to the new one with the same arguments. `--no-reexec` disables this.
 - **Incremental builds.** Backend, frontend, AI service and SDK playground
   are rebuilt only when their source tree changed; the uptime Docker image
-  only when `ethora-uptime` changed.
+  only when `ethora-uptime` changed. The backend's `.env` is not part of its
+  build stamp: a configuration-only update restarts the services without
+  recompiling (the frontend keeps `.env` in its stamp, VITE values are baked
+  in at build time).
+- **Backend build off the live tree.** The backend is compiled in a copy of
+  its package (`services/api/.ethora_deploy/build`, `node_modules` shared) with
+  the package's own `npm run build`, and the finished `dist` is renamed into
+  place; `dist/uploads` moves over and the previous build is kept once as
+  `.ethora_deploy/dist.prev`. The running backend is never served from a
+  half-written directory, and a failed build changes nothing. Before the build
+  the script compares available RAM plus free swap with the build heap
+  (`NODE_BUILD_MAX_OLD_SPACE_MB`, 2048 MB): below the heap it stops with the
+  numbers before anything is built (`ETHORA_SKIP_MEMORY_CHECK=true` builds
+  anyway), within 512 MB of it it only warns.
 - **Swap.** Small hosts get a swap file, and every host `vm.swappiness = 10`,
   the same safeguards as `install.sh` ([Host memory](#host-memory)).
 - **Rsync without checksums** by default, which keeps large tree syncs
@@ -853,6 +866,9 @@ service caps above:
   memory (`CRAWLER_CPUS`, `CRAWLER_MEM_LIMIT`, in `deploy/.deploy.env`): a
   crawl that needs more fails on its own and the service carries on, instead
   of the host swapping. Raise both on a larger host.
+- **Build pre-flight.** Before the backend build, available RAM plus free
+  swap is compared with the build heap; see "Backend build off the live tree"
+  under [Update behaviour in detail](#update-behaviour-in-detail).
 - **Databases.** `databases.mongo.cache_gb` in `deploy.yml` caps the MongoDB
   cache (the mongod default is half the host RAM minus 1 GB, which leaves
   nothing for the rest on an 8 GB host), and the AI Postgres takes a quarter

@@ -142,6 +142,19 @@ caps the MongoDB cache, whose default of half the host RAM minus 1 GB left
 nothing for the rest on an 8 GB host; the AI Postgres sizing is described
 above.
 
+**Backend updates no longer build into the live `dist`.** `update.sh`
+compiles the backend in a copy of its package and renames the finished
+`dist` into place (uploads move over, the previous build stays as
+`services/api/.ethora_deploy/dist.prev`), so the running backend is never
+served from a half-written directory and a failed build changes nothing;
+until this line the build emptied `dist` first and compiled into it for
+minutes while pm2 served from it. The backend's `.env` left the build stamp:
+an update that only changes configuration restarts the services without
+recompiling. Before the build the script compares available RAM plus free
+swap with the build heap (2 GB): below the heap it stops with the numbers
+before anything is built (`ETHORA_SKIP_MEMORY_CHECK=true` builds anyway),
+within 512 MB of it it warns.
+
 **Crawling without a browser where possible.** The crawler fetches a site's
 first page both as plain HTML and in the headless browser. When the plain HTML
 carries the same text and links, the site is crawled over plain HTTP and only

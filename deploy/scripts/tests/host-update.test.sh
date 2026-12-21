@@ -214,6 +214,58 @@ awk '/^  crawler:/{f=1} f && /^  [a-z]/ && !/^  crawler:/{f=0} f' "$ROOT/deploy/
 grep -q '^    mem_limit: \${CRAWLER_MEM_LIMIT:-1g}$' "$T/crawler.yml" && ok "crawler: mem_limit 1g, CRAWLER_MEM_LIMIT overrides" || fail "crawler mem_limit" "$(grep -n 'mem_limit\|cpus' "$T/crawler.yml")"
 grep -q '^    cpus: \${CRAWLER_CPUS:-1.0}$' "$T/crawler.yml" && ok "crawler: the one-core cap is still there" || fail "crawler cpus"
 
+echo "# setup-node-services.sh: the backend is built in a copy and swapped in only after success (DPP-880)"
+N="$S/setup-node-services.sh"
+sed -n '/^build_backend_into_copy()/,/^}/p' "$N" | tr -d '\r' > "$T/build.sh"
+[ -s "$T/build.sh" ] && bash -n "$T/build.sh" && ok "build_backend_into_copy parses" || fail "build function missing or broken"
+A="$T/api"; mkdir -p "$A/src" "$A/tools" "$A/node_modules/dep" "$A/dist/src" "$A/dist/uploads"
+printf '{"name":"api"}\n' > "$A/package.json"; echo v1 > "$A/BUILD_TAG"; echo 'export {}' > "$A/src/app.ts"; echo "SECRET=1" > "$A/.env"
+echo old > "$A/dist/src/app.js"; echo keep > "$A/dist/uploads/keep.bin"
+# The package's own build, as the real one: empties dist and compiles into it.
+mkdir -p "$T/npmbin"
+printf '#!/bin/bash\nif [ "$1 $2" = "run build" ]; then\n  rm -rf dist; mkdir -p dist/src dist/uploads\n  echo "built-$(cat BUILD_TAG)" > dist/src/app.js; cp package.json dist/package.json\n  [ -f "$NPM_FAIL_FLAG" ] && exit 7\n  exit 0\nfi\nexit 1\n' > "$T/npmbin/npm"
+chmod +x "$T/npmbin/npm"
+build() { PATH="$T/npmbin:$PATH" NPM_FAIL_FLAG="$T/npm-fail" SUDO_USER= bash -c 'log() { echo "[log] $*"; }; warn() { echo "[warn] $*"; }; run_as_deploy_user() { bash -c "$1"; }; source "$1"; build_backend_into_copy "$2"' _ "$T/build.sh" "$1" 2>&1; echo "rc=$?"; }
+out="$(build "$A")"
+echo "$out" | grep -q 'rc=0' && [ "$(cat "$A/dist/src/app.js")" = built-v1 ] && ok "a successful build replaces dist" || fail "success" "$out"
+[ "$(cat "$A/dist/uploads/keep.bin" 2>/dev/null)" = keep ] && ok "dist/uploads (where the backend writes uploads) is carried over" || fail "uploads" "$(ls -R "$A/dist" 2>/dev/null | head)"
+[ "$(cat "$A/.ethora_deploy/dist.prev/src/app.js" 2>/dev/null)" = old ] && ok "the previous dist is kept once as .ethora_deploy/dist.prev" || fail "prev" "$out"
+[ ! -e "$A/.ethora_deploy/build/dist" ] && [ -e "$A/.ethora_deploy/build/node_modules" ] && [ -f "$A/.ethora_deploy/build/src/app.ts" ] && [ ! -e "$A/.ethora_deploy/build/.env" ] \
+  && ok "the copy holds the sources and node_modules, not .env; its dist moved out" || fail "copy" "$(ls -a "$A/.ethora_deploy/build" 2>/dev/null)"
+echo v2 > "$A/BUILD_TAG"; : > "$T/npm-fail"
+out="$(build "$A")"
+echo "$out" | grep -q 'rc=7' && [ "$(cat "$A/dist/src/app.js")" = built-v1 ] && [ "$(cat "$A/dist/uploads/keep.bin")" = keep ] && [ "$(cat "$A/.ethora_deploy/dist.prev/src/app.js")" = old ] \
+  && ok "a failed build (exit 7) leaves the live dist, uploads and dist.prev untouched" || fail "failure" "$out"
+rm -f "$T/npm-fail"
+out="$(build "$A")"
+[ "$(cat "$A/dist/src/app.js")" = built-v2 ] && [ "$(cat "$A/.ethora_deploy/dist.prev/src/app.js")" = built-v1 ] && [ "$(cat "$A/dist/uploads/keep.bin")" = keep ] \
+  && ok "the next successful build swaps again, uploads still there" || fail "second build" "$out"
+rm -f "$A/src/app.ts"; out="$(build "$A")"
+[ ! -e "$A/.ethora_deploy/build/src/app.ts" ] && ok "a file deleted from the sources is gone from the copy too" || fail "stale source" "$(ls "$A/.ethora_deploy/build/src")"
+B="$T/api-fresh"; mkdir -p "$B/src" "$B/node_modules"; printf '{}\n' > "$B/package.json"; echo v1 > "$B/BUILD_TAG"
+out="$(build "$B")"
+[ "$(cat "$B/dist/src/app.js" 2>/dev/null)" = built-v1 ] && [ ! -e "$B/.ethora_deploy/dist.prev" ] && ok "a first build with no dist yet just puts it in place" || fail "first build" "$out"
+
+echo "# setup-node-services.sh: memory check before the backend build"
+sed -n '/^ensure_build_headroom()/,/^}/p' "$N" | tr -d '\r' > "$T/headroom.sh"
+[ -s "$T/headroom.sh" ] && bash -n "$T/headroom.sh" && ok "ensure_build_headroom parses" || fail "headroom function missing or broken"
+mi() { printf 'MemTotal:        3924000 kB\nMemAvailable:    %d kB\nSwapTotal:       8388608 kB\nSwapFree:        %d kB\n' "$1" "$2" > "$T/meminfo"; }
+hr() { ETHORA_MEMINFO="$T/meminfo" bash -c 'log() { echo "[log] $*"; }; warn() { echo "[warn] $*"; }; error() { echo "[ERROR] $*" >&2; exit 1; }; source "$1"; ensure_build_headroom backend 2048' _ "$T/headroom.sh" 2>&1; echo "rc=$?"; }
+mi $((851*1024)) $((4751*1024))
+out="$(hr)"; echo "$out" | grep -q 'rc=0' && ! echo "$out" | grep -qi 'warn\|ERROR' && echo "$out" | grep -q '= 5602 MB' && ok "QA-like headroom (5.6 GB): one log line with the numbers, no warning" || fail "plenty" "$out"
+mi $((900*1024)) $((1400*1024))
+out="$(hr)"; echo "$out" | grep -q 'rc=0' && echo "$out" | grep -q 'tight' && ok "between the heap and heap + 512 MB: a warning, the build goes on" || fail "tight" "$out"
+mi $((500*1024)) $((600*1024))
+out="$(hr)"; echo "$out" | grep -q 'rc=1' && echo "$out" | grep -q 'Not enough memory' && echo "$out" | grep -q 'ETHORA_SKIP_MEMORY_CHECK' && ok "below the heap: stops with the numbers and the way out" || fail "short" "$out"
+out="$(ETHORA_SKIP_MEMORY_CHECK=true hr)"; echo "$out" | grep -q 'rc=0' && echo "$out" | grep -q 'building anyway' && ok "ETHORA_SKIP_MEMORY_CHECK=true: a warning, the build goes on" || fail "skip" "$out"
+printf 'MemTotal: 1 kB\n' > "$T/meminfo"; out="$(hr)"; echo "$out" | grep -q 'rc=0' && echo "$out" | grep -q 'unknown' && ok "no MemAvailable: logged as unknown, the build goes on" || fail "unknown" "$out"
+
+echo "# setup-node-services.sh: wiring of the backend build"
+grep -q 'needs_project_build "backend" "\$BACKEND_API_DIR" "\$BACKEND_API_DIR/dist"; then' "$N" && ok "the backend build stamp no longer includes .env (pm2 restarts apply config either way)" || fail "backend stamp"
+grep -q 'needs_project_build "frontend" "\$FRONTEND_DIR" "\$FRONTEND_DIR/dist" "\$FRONTEND_DIR/.env"' "$N" && ok "the frontend stamp keeps its .env (VITE values are baked in at build time)" || fail "frontend stamp"
+grep -q '^    ensure_build_headroom backend "\$NODE_BUILD_MAX_OLD_SPACE_MB"$' "$N" && grep -q '^    build_backend_into_copy "\$BACKEND_API_DIR"$' "$N" && ok "the backend build runs the memory check, then the copy build" || fail "wiring"
+! grep -q 'cd \\"\$BACKEND_API_DIR\\" && NODE_OPTIONS=' "$N" && ok "no in-place backend build is left" || fail "in-place build still there"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

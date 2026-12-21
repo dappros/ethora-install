@@ -919,6 +919,96 @@ record_project_build_hash() {
     echo "$build_hash" >"$stamp_file" 2>/dev/null || true
 }
 
+# Build the backend next to the live tree and swap the result in only after
+# success (DPP-880, change 10 C). `npm run build` empties dist/ first and then
+# compiles into it for minutes, while pm2 serves the backend from that very
+# directory: on 2026-11-16 QA ran 30 minutes without a complete dist (500s,
+# lost XMPP events, a revoked admin session), and a failed build left nothing
+# to restart. So the build runs in a copy of the package under
+# .ethora_deploy/build (sources only, node_modules shared through a symlink),
+# with the package's own `npm run build`, and the finished dist is renamed
+# into place. dist/uploads is where the backend writes uploaded files, so it
+# moves over; the previous build is kept once as .ethora_deploy/dist.prev.
+# The live dist is never touched while a build can still fail.
+build_backend_into_copy() { # <api dir>; returns the build's exit code, the live dist changes only on 0
+    local api_dir="$1"
+    local work="$api_dir/.ethora_deploy/build"
+    local prev="$api_dir/.ethora_deploy/dist.prev"
+    local rc=0
+    [ -n "$api_dir" ] && [ -d "$api_dir" ] || return 1
+    mkdir -p "$work" || return 1
+    # A fresh copy of the sources every time (a file deleted from the source
+    # tree must not linger and compile); node_modules stays.
+    find "$work" -mindepth 1 -maxdepth 1 ! -name node_modules -exec rm -rf {} + 2>/dev/null || true
+    if ! ( set -o pipefail; (cd "$api_dir" && tar -cf - --exclude='./.git' --exclude='./node_modules' --exclude='./dist' --exclude='./bin' \
+            --exclude='./.ethora_deploy' --exclude='./uploads' --exclude='./.env' --exclude='./.env.*' .) \
+        | (cd "$work" && tar -xf -) ); then
+        warn "Could not copy the backend sources to $work"
+        return 1
+    fi
+    ln -sfn "$api_dir/node_modules" "$work/node_modules"
+    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+        chown -R "$SUDO_USER":"$SUDO_USER" "$work" 2>/dev/null || chown -R "$SUDO_USER" "$work" 2>/dev/null || true
+    fi
+    log "Building in $work (the live dist stays as it is until the build succeeds)..."
+    run_as_deploy_user "cd \"$work\" && NODE_OPTIONS=\"--max-old-space-size=${NODE_BUILD_MAX_OLD_SPACE_MB:-2048}\" npm run build"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        return "$rc"
+    fi
+    if [ ! -f "$work/dist/src/app.js" ] && [ ! -f "$work/dist/app.js" ]; then
+        warn "The build finished without an app.js under $work/dist; the live dist stays"
+        return 1
+    fi
+    rm -rf "$prev"
+    if [ -d "$api_dir/dist" ]; then
+        mv "$api_dir/dist" "$prev" || return 1
+    fi
+    if ! mv "$work/dist" "$api_dir/dist"; then
+        [ -d "$prev" ] && mv "$prev" "$api_dir/dist"
+        warn "Could not move the new build into place; the previous dist is back"
+        return 1
+    fi
+    if [ -d "$prev/uploads" ]; then
+        rm -rf "$api_dir/dist/uploads"
+        mv "$prev/uploads" "$api_dir/dist/uploads" || warn "Could not move dist/uploads over; it is still at $prev/uploads"
+    fi
+    log "New backend build in place; the previous one is kept at $prev"
+    return 0
+}
+
+# Before a build: is there room for it? Available RAM plus free swap against
+# the build's heap. With less than the heap the build dies or drags the whole
+# host into swap (QA, 2026-11-16). The live dist has not been touched at this
+# point (the containers have, by update.sh), so stopping is safe: the backend
+# stays on its previous build and the next update.sh run retries.
+# Only a shortfall stops; a host that is tight but sufficient gets a warning,
+# and the numbers are logged every time. ETHORA_SKIP_MEMORY_CHECK=true turns
+# the stop into a warning. ETHORA_MEMINFO is for the tests.
+ensure_build_headroom() { # <name> <heap MB>
+    local name="$1" heap_mb="$2" meminfo="${ETHORA_MEMINFO:-/proc/meminfo}"
+    local avail_mb swap_mb have_mb
+    avail_mb="$(awk '/^MemAvailable:/ {print int($2/1024)}' "$meminfo" 2>/dev/null || true)"
+    swap_mb="$(awk '/^SwapFree:/ {print int($2/1024)}' "$meminfo" 2>/dev/null || true)"
+    if [ -z "$avail_mb" ]; then
+        log "Memory before the $name build: unknown (no MemAvailable in $meminfo)"
+        return 0
+    fi
+    have_mb=$((avail_mb + ${swap_mb:-0}))
+    log "Memory before the $name build: ${avail_mb} MB available + ${swap_mb:-0} MB free swap = ${have_mb} MB, build heap ${heap_mb} MB"
+    if [ "$have_mb" -lt "$heap_mb" ]; then
+        if [ "${ETHORA_SKIP_MEMORY_CHECK:-false}" = "true" ]; then
+            warn "Less memory than the $name build's heap (ETHORA_SKIP_MEMORY_CHECK=true: building anyway)"
+            return 0
+        fi
+        error "Not enough memory for the $name build: ${have_mb} MB (available RAM + free swap) against a ${heap_mb} MB build heap. The backend keeps running on its previous build. Free memory (stop a heavy optional container for the duration of the update), add swap, or re-run with ETHORA_SKIP_MEMORY_CHECK=true to build anyway."
+    fi
+    if [ "$have_mb" -lt $((heap_mb + 512)) ]; then
+        warn "Memory is tight for the $name build (${have_mb} MB against a ${heap_mb} MB heap): it should fit, but the host may swap while it runs"
+    fi
+    return 0
+}
+
 ensure_global_npm_version
 
 # Check if PM2 is installed, install if not
@@ -1186,18 +1276,23 @@ cd "$BACKEND_API_DIR"
 # Install dependencies if needed (or if lockfile changed)
 ensure_node_deps "$BACKEND_API_DIR"
 
-# Build backend only when inputs changed (or output is missing).
-if needs_project_build "backend" "$BACKEND_API_DIR" "$BACKEND_API_DIR/dist" "$BACKEND_API_DIR/.env"; then
+# Build backend only when its sources changed (or output is missing). The
+# backend's .env is not part of this stamp: the compiled output does not
+# depend on it, and pm2 below restarts every process with the current .env
+# whether or not a build ran, so a configuration-only update applies without
+# recompiling. (The frontend keeps .env in its stamp: VITE values are baked in.)
+if needs_project_build "backend" "$BACKEND_API_DIR" "$BACKEND_API_DIR/dist"; then
     log "Building backend TypeScript (${BUILD_REASON_RESULT}; this may take a few minutes)..."
+    ensure_build_headroom backend "$NODE_BUILD_MAX_OLD_SPACE_MB"
     set +e
-    run_as_deploy_user "cd \"$BACKEND_API_DIR\" && NODE_OPTIONS=\"--max-old-space-size=${NODE_BUILD_MAX_OLD_SPACE_MB}\" npm run build"
+    build_backend_into_copy "$BACKEND_API_DIR"
     rc=$?
     set -e
     if [ "$rc" -ne 0 ]; then
         if [ "$rc" -eq 130 ]; then
-            error "Backend build was interrupted (Ctrl+C). Re-run install and let the build complete."
+            error "Backend build was interrupted (Ctrl+C); the previous build keeps running. Re-run and let the build complete."
         fi
-        error "Backend build failed (exit code: $rc)"
+        error "Backend build failed (exit code: $rc); the previous build keeps running from dist/"
     fi
     record_project_build_hash "backend" "$BACKEND_API_DIR" "$BUILD_HASH_RESULT"
 else
